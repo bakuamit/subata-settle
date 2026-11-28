@@ -1,7 +1,6 @@
 "use server";
 
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { createHash } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { books } from "./books";
 import { invoiceTotals } from "./finance-model";
@@ -19,14 +18,20 @@ function historyKey() {
 function decode(copy: EncryptedInvoice, key: Buffer): EditableInvoice | null {
   try {
     if (!idPattern.test(copy.id) || copy.token.length > 33000) return null;
-    const compressed=copy.token.startsWith("z.");
-    const parts = (compressed?copy.token.slice(2):copy.token).split(".").map(part => Buffer.from(part, "base64url"));
+    const compressed = copy.token.startsWith("z.");
+    const parts = (compressed ? copy.token.slice(2) : copy.token)
+      .split(".")
+      .map((part) => Buffer.from(part, "base64url"));
     if (parts.length !== 3 || parts[0].length !== 12 || parts[1].length !== 16) return null;
     const cipher = createDecipheriv("aes-256-gcm", key, parts[0]);
     cipher.setAuthTag(parts[1]);
-    const decrypted=Buffer.concat([cipher.update(parts[2]), cipher.final()]);
-    const data = JSON.parse((compressed?inflateRawSync(decrypted,{maxOutputLength:maxPlaintext}):decrypted).toString()) as EditableInvoice;
-    return data.id === copy.id && data.savedAt === copy.savedAt && Boolean(data.invoiceNo) === copy.issued ? data : null;
+    const decrypted = Buffer.concat([cipher.update(parts[2]), cipher.final()]);
+    const data = JSON.parse(
+      (compressed ? inflateRawSync(decrypted, { maxOutputLength: maxPlaintext }) : decrypted).toString()
+    ) as EditableInvoice;
+    return data.id === copy.id && data.savedAt === copy.savedAt && Boolean(data.invoiceNo) === copy.issued
+      ? data
+      : null;
   } catch {
     return null;
   }
@@ -46,79 +51,139 @@ async function syncArchive(local: EncryptedInvoice[]) {
     });
     if (!response.ok) return null;
     const result = await response.json();
-    return Array.isArray(result.records) ? result.records as EncryptedInvoice[] : null;
+    return Array.isArray(result.records) ? (result.records as EncryptedInvoice[]) : null;
   } catch {
     return null;
   }
 }
 
-function seal(copy:InvoiceCopy,key:Buffer) {
-  if(!idPattern.test(copy.id) || !["sales","prosper"].includes(copy.series)) throw Error("Invalid sale reference.");
+function seal(copy: InvoiceCopy, key: Buffer) {
+  if (!idPattern.test(copy.id) || !["sales", "prosper"].includes(copy.series)) {
+    throw Error("Invalid sale reference.");
+  }
   const savedAt = Date.now();
   const bytes = Buffer.from(JSON.stringify({ ...copy, savedAt }));
   if (bytes.length > maxPlaintext) throw Error("Sale notes exceed the storage limit.");
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(deflateRawSync(bytes)), cipher.final()]);
-  const record = {
-    id: copy.id, savedAt, issued: Boolean(copy.invoiceNo),
-    token: "z."+ [iv, cipher.getAuthTag(), encrypted].map(part => part.toString("base64url")).join("."),
+  return {
+    id: copy.id,
+    savedAt,
+    issued: Boolean(copy.invoiceNo),
+    token: "z." + [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join("."),
   };
-  return record;
 }
 
-async function persistBook(copy:InvoiceCopy,approve:boolean,confirmed:boolean) {
-  if(!await hasSettleAccess())throw Error("Unlock Subata Settle and retry.");
-  const key=historyKey();
-  if(!key || copy.invoiceNo)throw Error("Approved invoices are locked.");
-  const record=seal(copy,key);
-  const sale=copy.series==="sales"?copy:null;
-  const date=copy.series==="sales"?copy.details.date:copy.date;
-  const totals=invoiceTotals(copy);
-  if(approve && (sale && !/^[A-Z]{3}$/.test(sale.details.projectCode || "") || !confirmed || !/^\d{4}-\d{2}-\d{2}$/.test(date) || totals.gross<=BigInt(0) ||
-    (sale && (!sale.billTo.trim() || !sale.details.client.trim() || !sale.details.unit.trim() || !sale.details.reference.trim() ||
-    !sale.details.address.trim() || !sale.details.taxId.trim() || sale.lines.some((l,i)=>l.amount.trim() && (!l.description.trim() || !totals.lines[i])))) ||
-    (copy.series==="prosper" && (!copy.receivedOn || !copy.period.start || copy.period.end<copy.period.start)))) throw Error("Check the required invoice fields and confirm approval.");
-  const unitKey=sale && sale.details.reference.trim() && sale.details.unit.trim()?createHash("sha256").update([sale.details.reference,sale.details.unit].map(x=>x.trim().toLowerCase()).join("|")).digest("hex"):"";
-  const result=await books(approve?"approve":"save",{id:copy.id,copy:record,source:sale?.saleInput?seal({...copy,stamp:undefined},key):undefined,unitKey,date,unit:sale?.details.unit,projectCode:sale?.details.projectCode,series:copy.series,fingerprint:createHash("sha256").update(JSON.stringify(copy)).digest("hex"),
-    vat:totals.vat.toString(),wht:totals.withholding.toString(),net:totals.net.toString(),
-    ...(copy.series==="prosper"?{periodStart:copy.period.start,periodEnd:copy.period.end,receivedOn:copy.receivedOn}:{})});
-  if(result.error || !result.ok && !result.invoiceNo)throw Error(result.error || "Storage did not confirm the save.");
-  return {record,shared:true,invoiceNo:result.invoiceNo};
+async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boolean) {
+  if (!(await hasSettleAccess())) throw Error("Unlock Subata Settle and retry.");
+  const key = historyKey();
+  if (!key || copy.invoiceNo) throw Error("Approved invoices are locked.");
+  const record = seal(copy, key);
+  const sale = copy.series === "sales" ? copy : null;
+  const date = copy.series === "sales" ? copy.details.date : copy.date;
+  const totals = invoiceTotals(copy);
+  if (
+    approve &&
+    ((sale && !/^[A-Z]{3}$/.test(sale.details.projectCode || "")) ||
+      !confirmed ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      totals.gross <= BigInt(0) ||
+      (sale &&
+        (!sale.billTo.trim() ||
+          !sale.details.client.trim() ||
+          !sale.details.unit.trim() ||
+          !sale.details.reference.trim() ||
+          !sale.details.address.trim() ||
+          !sale.details.taxId.trim() ||
+          sale.lines.some((l, i) => l.amount.trim() && (!l.description.trim() || !totals.lines[i])))) ||
+      (copy.series === "prosper" && (!copy.receivedOn || !copy.period.start || copy.period.end < copy.period.start)))
+  ) {
+    throw Error("Check the required invoice fields and confirm approval.");
+  }
+  const unitKey =
+    sale && sale.details.reference.trim() && sale.details.unit.trim()
+      ? createHash("sha256")
+          .update([sale.details.reference, sale.details.unit].map((x) => x.trim().toLowerCase()).join("|"))
+          .digest("hex")
+      : "";
+  const result = await books(approve ? "approve" : "save", {
+    id: copy.id,
+    copy: record,
+    source: sale?.saleInput ? seal({ ...copy, stamp: undefined }, key) : undefined,
+    unitKey,
+    date,
+    unit: sale?.details.unit,
+    projectCode: sale?.details.projectCode,
+    series: copy.series,
+    fingerprint: createHash("sha256").update(JSON.stringify(copy)).digest("hex"),
+    vat: totals.vat.toString(),
+    wht: totals.withholding.toString(),
+    net: totals.net.toString(),
+    ...(copy.series === "prosper"
+      ? { periodStart: copy.period.start, periodEnd: copy.period.end, receivedOn: copy.receivedOn }
+      : {}),
+  });
+  if (result.error || (!result.ok && !result.invoiceNo)) {
+    throw Error(result.error || "Storage did not confirm the save.");
+  }
+  return { record, shared: true, invoiceNo: result.invoiceNo };
 }
 
-export async function saveEditableInvoice(copy:InvoiceCopy) {
-  try{return {...await persistBook(copy,false,false),error:""};}catch(e){return {error:(e as Error).message,record:undefined,shared:false};}
+export async function saveEditableInvoice(copy: InvoiceCopy) {
+  try {
+    return { ...(await persistBook(copy, false, false)), error: "" };
+  } catch (e) {
+    return { error: (e as Error).message, record: undefined, shared: false };
+  }
 }
-export async function approveInvoice(copy:InvoiceCopy,confirmed:boolean) {
-  try{return {invoiceNo:(await persistBook(copy,true,confirmed)).invoiceNo,error:""};}catch(e){return {invoiceNo:undefined,error:(e as Error).message};}
+
+export async function approveInvoice(copy: InvoiceCopy, confirmed: boolean) {
+  try {
+    return { invoiceNo: (await persistBook(copy, true, confirmed)).invoiceNo, error: "" };
+  } catch (e) {
+    return { invoiceNo: undefined, error: (e as Error).message };
+  }
 }
-export async function deleteDraft(record:EditableInvoice) {
-  if(record.invoiceNo || !historyKey() || !await hasSettleAccess())return {error:"Only unapproved drafts can be deleted."};
-  return books("delete",{id:record.id,source:seal(record,historyKey()!)});
+
+export async function deleteDraft(record: EditableInvoice) {
+  if (record.invoiceNo || !historyKey() || !(await hasSettleAccess())) {
+    return { error: "Only unapproved drafts can be deleted." };
+  }
+  return books("delete", { id: record.id, source: seal(record, historyKey()!) });
 }
-export async function deleteTestInvoice(record:EditableInvoice) {
-  if(!record.invoiceNo || !await hasSettleAccess())return {error:"Choose an approved test invoice."};
-  return books("deleteTest",{id:record.id,confirmed:true});
+
+export async function deleteTestInvoice(record: EditableInvoice) {
+  if (!record.invoiceNo || !(await hasSettleAccess())) return { error: "Choose an approved test invoice." };
+  return books("deleteTest", { id: record.id, confirmed: true });
 }
+
 export async function bookOverview() {
-  const result=await books("list");
-  return {...result,rows:result.rows?.filter(r=>!r.deleted)};
+  const result = await books("list");
+  return { ...result, rows: result.rows?.filter((r) => !r.deleted) };
 }
-export async function setTaxPaid(month:string,date:string) {
-  return books("tax",{month,date});
+
+export async function setTaxPaid(month: string, date: string) {
+  return books("tax", { month, date });
 }
 
 export async function openEditableInvoices(local: EncryptedInvoice[], includeShared: boolean) {
-  if (!(await hasSettleAccess())) return { records: [], shared: false };
+  if (!(await hasSettleAccess())) {
+    return { records: [], shared: false, rows: [], taxPayments: {}, storage: undefined };
+  }
   const key = historyKey();
-  if (!key) return { records: [], shared: false };
-  const verified = local.slice(0, 20).flatMap(record => {
+  if (!key) {
+    return { records: [], shared: false, rows: [], taxPayments: {}, storage: undefined };
+  }
+  const verified = local.slice(0, 20).flatMap((record) => {
     const plain = decode(record, key);
     return plain ? [{ record, plain }] : [];
   });
-  const [shared, currentBooks]=await Promise.all([includeShared?syncArchive([]):null,books("list")]);
-  if(currentBooks.error) throw Error(currentBooks.error);
+  const [shared, currentBooks] = await Promise.all([
+    includeShared ? syncArchive([]) : null,
+    books("list"),
+  ]);
+  if (currentBooks.error) throw Error(currentBooks.error);
   const records = new Map(verified.map(({ plain }) => [plain.id, plain]));
   for (const copy of shared ?? []) {
     const plain = decode(copy, key);
@@ -127,10 +192,20 @@ export async function openEditableInvoices(local: EncryptedInvoice[], includeSha
       records.set(plain.id, plain);
     }
   }
-  for(const row of currentBooks.rows || []) {
-    if(row.deleted){records.delete(row.id);continue;}
-    const plain=row.copy && decode(row.copy,key);
-    if(plain)records.set(row.id,{...plain,invoiceNo:row.number || undefined});
+  const activeRows = (currentBooks.rows || []).filter((r) => !r.deleted);
+  for (const row of currentBooks.rows || []) {
+    if (row.deleted) {
+      records.delete(row.id);
+      continue;
+    }
+    const plain = row.copy && decode(row.copy, key);
+    if (plain) records.set(row.id, { ...plain, invoiceNo: row.number || undefined });
   }
-  return { records: [...records.values()].sort((a, b) => b.savedAt - a.savedAt), shared: shared !== null };
+  return {
+    records: [...records.values()].sort((a, b) => b.savedAt - a.savedAt),
+    shared: shared !== null,
+    rows: activeRows,
+    taxPayments: currentBooks.taxPayments || {},
+    storage: currentBooks.storage,
+  };
 }

@@ -1,76 +1,221 @@
+const BOOKS_AUTH_HASH = "fff40b71803dea7f392e86fc250f7ae212b69043008ab2ad6f235d117cb969d0";
 // Standalone Settle books. No workbook access or Drive permissions.
 function doPost(e) {
   let result;
   try {
-    const {secret,payload}=JSON.parse(e.postData.contents);
-    const hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,String(secret)).map(b=>(b+256).toString(16).slice(-2)).join("");
-    if(hash!==BOOKS_AUTH_HASH) throw Error("Unauthorized.");
-    const lock=LockService.getScriptLock();
-    if(!lock.tryLock(8000))throw Error("Invoice register is busy. Retry the same draft.");
-    try{result=settleBooks(payload);}finally{lock.releaseLock();}
-  } catch(e){result={error:e.message || "Invoice register unavailable."};}
+    const { secret, payload } = JSON.parse(e.postData.contents);
+    const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(secret))
+      .map((b) => (b + 256).toString(16).slice(-2))
+      .join("");
+    if (hash !== BOOKS_AUTH_HASH) throw Error("Unauthorized.");
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(8000)) throw Error("Invoice register is busy. Retry the same draft.");
+    try {
+      result = settleBooks(payload);
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    result = { error: err.message || "Invoice register unavailable." };
+  }
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
-function settleValidDate(date){return typeof date==="string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);}
+
+function settleValidDate(date) {
+  return (
+    typeof date === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().startsWith(date)
+  );
+}
 
 function settleBooks(p) {
   const store = PropertiesService.getScriptProperties();
-  const rows = Object.entries(store.getProperties()).filter(([key])=>key.startsWith("book/")).map(([,v])=>JSON.parse(v));
-  const list = () => ({rows, taxPayments:JSON.parse(store.getProperty("settle-tax-paid") || "{}")});
-  if (p.op === "list") return list();
-  if (p.op === "tax") {
-    if (!/^\d{4}-(0[1-9]|1[012])$/.test(p.month) || (p.date && !settleValidDate(p.date))) return {error:"Choose a valid tax payment date."};
-    const dates=list().taxPayments; dates[p.month]=p.date; store.setProperty("settle-tax-paid",JSON.stringify(dates));return {ok:true};
-  }
-  if(p.op==="payment") {
-    const r=rows.find(r=>r.number===p.ref);
-    if(!r)return {error:"Invoice is outside the Settle books."};
-    if(r.deleted)return {error:"This test invoice was deleted."};
-    const prior=rows.flatMap(r=>r.payments||[]).find(x=>x.id===p.payment.id);
-    if(prior)return JSON.stringify(prior)===JSON.stringify(p.payment)?{ok:true}:{error:"That payment reference is already in use."};
-    if(!settleValidDate(p.payment.date)||!/^\d+$/.test(p.payment.amount)||Number(p.payment.amount)<=0)return {error:"Check the payment date and amount."};
-    r.payments.push(p.payment);store.setProperty("book/"+r.id,JSON.stringify(r));return {ok:true};
-  }
-  if(!/^[a-f0-9-]{36}$/i.test(p.id))return {error:"Invalid draft reference."};
-  const key="book/"+p.id, old=rows.find(r=>r.id===p.id);
-  if(p.op==="deleteTest") {
-    if(!old || !old.number || p.confirmed!==true)return {error:"Confirm deletion of this test invoice."};
-    if(old.deleted)return {ok:true};
-    if((old.payments || []).some(x=>Number(x.amount)>0))return {error:"This invoice has recorded payments. Resolve its receipts before deleting it as a test."};
-    old.deleted=true;old.deletedAt=new Date().toISOString();old.deleteReason="User confirmed test invoice";
-    store.setProperty(key,JSON.stringify(old));return {ok:true};
-  }
-  if(old && old.deleted)return {error:"This record was deleted."};
-  if(old && old.number) return p.op==="approve" && old.fingerprint===p.fingerprint?{invoiceNo:old.number}:{error:"Approved invoices are locked."};
-  if(p.op==="delete") {
-    const r=old||{id:p.id,source:p.source};r.deleted=true;delete r.copy;store.setProperty(key,JSON.stringify(r));return {ok:true};
-  }
-  if(old && old.deleted)return {error:"This draft has been deleted."};
-  if(!["save","approve"].includes(p.op) || !p.copy)return {error:"Invalid draft."};
-  if(p.unitKey && rows.some(r=>r.id!==p.id && !r.deleted && r.unitKey===p.unitKey))return {error:"That project and unit already have a draft or approved invoice. Open Invoice History."};
-  const r={id:p.id,copy:p.copy,source:old && old.source || p.source || null,unitKey:p.unitKey,number:"",payments:[]};
-  if(p.op==="approve") {
-    const date=p.series==="prosper"?p.periodStart:p.date;
-    if(!settleValidDate(date)||!settleValidDate(p.date))return {error:"Enter the invoice date."};
-    if(p.series==="prosper" && rows.some(x=>x.number && !x.deleted && x.periodStart===p.periodStart && x.periodEnd===p.periodEnd))return {error:"This Prosper period already has an approved invoice."};
-    const prefix="INV-"+date.slice(0,7)+(p.series==="prosper"?(Number(date.slice(8))>15?"B":"A"):"");
-    const used=rows.map(x=>x.number).filter(Boolean);
-    const n=Math.max(0,...used.filter(x=>x.startsWith(prefix)&&/^\d+$/.test(x.slice(prefix.length))).map(x=>Number(x.slice(prefix.length))))+1;
-    let number=prefix+String(n).padStart(3,"0");
-    if(p.series==="sales") {
-      if(!/^[A-Z]{3}$/.test(p.projectCode || "") || !/^[A-Za-z0-9-]+$/.test(p.unit || ""))return {error:"Enter a three-letter project code and a valid unit."};
-      number="INV-"+p.date.slice(2,4)+p.date.slice(5,7)+"-"+p.projectCode+"-"+p.unit.toUpperCase();
-      const base=number;
-      if(rows.some(x=>!x.deleted && x.number===base))return {error:"This invoice number already exists. Open its approved record."};
-      let revision=1;
-      while(used.includes(number)){revision++;number=base+"-R"+revision;}
+  const allProps = store.getProperties();
+  const rows = Object.entries(allProps)
+    .filter(([key]) => key.startsWith("book/"))
+    .map(([, v]) => JSON.parse(v));
 
+  const list = () => {
+    const usedBytes = Object.entries(allProps).reduce(
+      (sum, [k, v]) => sum + Utilities.newBlob(k + v).getBytes().length,
+      0
+    );
+    const limitBytes = 512000;
+    return {
+      rows,
+      taxPayments: JSON.parse(allProps["settle-tax-paid"] || "{}"),
+      storage: {
+        usedBytes,
+        limitBytes,
+        percentUsed: Math.round((usedBytes / limitBytes) * 1000) / 10,
+      },
+    };
+  };
+
+  if (p.op === "list") return list();
+
+  if (p.op === "tax") {
+    if (!/^\d{4}-(0[1-9]|1[012])$/.test(p.month) || (p.date && !settleValidDate(p.date))) {
+      return { error: "Choose a valid tax payment date." };
     }
-    Object.assign(r,{fingerprint:p.fingerprint,number,date:p.date,vat:p.vat,wht:p.wht,net:p.net,periodStart:p.periodStart,periodEnd:p.periodEnd});
-    if(p.receivedOn) r.payments.push({id:"prosper-"+p.id,date:p.receivedOn,amount:p.net,ref:r.number});
+    const dates = JSON.parse(allProps["settle-tax-paid"] || "{}");
+    dates[p.month] = p.date;
+    store.setProperty("settle-tax-paid", JSON.stringify(dates));
+    return { ok: true };
   }
-  const data=JSON.stringify(r);
-  if(Utilities.newBlob(data).getBytes().length>9000)return {error:"This sale is too large to save. Shorten the notes and retry."};
-  store.setProperty(key,data);
-  return {ok:true,invoiceNo:r.number};
+
+  // Amounts are stored in satang (integer string, e.g. "35475936" for 354,759.36 THB)
+  if (p.op === "payment") {
+    const r = rows.find((row) => row.number === p.ref);
+    if (!r) return { error: "Invoice is outside the Settle books." };
+    if (r.deleted) return { error: "This test invoice was deleted." };
+    if (!Array.isArray(r.payments)) r.payments = [];
+
+    const prior = rows.flatMap((row) => row.payments || []).find((x) => x.id === p.payment.id);
+    if (prior) {
+      return JSON.stringify(prior) === JSON.stringify(p.payment)
+        ? { ok: true }
+        : { error: "That payment reference is already in use." };
+    }
+    if (!settleValidDate(p.payment.date) || !/^\d+$/.test(String(p.payment.amount)) || Number(p.payment.amount) <= 0) {
+      return { error: "Check the payment date and amount." };
+    }
+    r.payments.push(p.payment);
+    store.setProperty("book/" + r.id, JSON.stringify(r));
+    return { ok: true };
+  }
+
+  if (p.op === "editPayment") {
+    const r = rows.find((row) => row.number === p.ref);
+    if (!r) return { error: "Invoice is outside the Settle books." };
+    if (r.deleted) return { error: "This test invoice was deleted." };
+    const idx = (r.payments || []).findIndex((x) => x.id === (p.payment && p.payment.id));
+    if (idx === -1) return { error: "Payment record not found." };
+    if (!settleValidDate(p.payment.date) || !/^\d+$/.test(String(p.payment.amount)) || Number(p.payment.amount) <= 0) {
+      return { error: "Check the payment date and amount." };
+    }
+    r.payments[idx] = Object.assign({}, r.payments[idx], p.payment);
+    store.setProperty("book/" + r.id, JSON.stringify(r));
+    return { ok: true };
+  }
+
+  if (p.op === "deletePayment") {
+    const r = rows.find((row) => row.number === p.ref);
+    if (!r) return { error: "Invoice is outside the Settle books." };
+    if (r.deleted) return { error: "This test invoice was deleted." };
+    const before = (r.payments || []).length;
+    r.payments = (r.payments || []).filter((x) => x.id !== p.paymentId);
+    if (r.payments.length === before) return { error: "Payment record not found." };
+    store.setProperty("book/" + r.id, JSON.stringify(r));
+    return { ok: true };
+  }
+
+  if (!/^[a-f0-9-]{36}$/i.test(p.id)) return { error: "Invalid draft reference." };
+  const key = "book/" + p.id;
+  const old = rows.find((row) => row.id === p.id);
+
+  if (p.op === "deleteTest") {
+    if (!old || !old.number || p.confirmed !== true) return { error: "Confirm deletion of this test invoice." };
+    if (old.deleted) return { ok: true };
+    if ((old.payments || []).some((x) => Number(x.amount) > 0)) {
+      return { error: "This invoice has recorded payments. Resolve its receipts before deleting it as a test." };
+    }
+    old.deleted = true;
+    old.deletedAt = new Date().toISOString();
+    old.deleteReason = "User confirmed test invoice";
+    store.setProperty(key, JSON.stringify(old));
+    return { ok: true };
+  }
+
+  if (old && old.deleted) return { error: "This record was deleted." };
+  if (old && old.number) {
+    return p.op === "approve" && old.fingerprint === p.fingerprint
+      ? { invoiceNo: old.number }
+      : { error: "Approved invoices are locked." };
+  }
+
+  if (p.op === "delete") {
+    const r = old || { id: p.id, source: p.source };
+    r.deleted = true;
+    delete r.copy;
+    store.setProperty(key, JSON.stringify(r));
+    return { ok: true };
+  }
+
+  if (!["save", "approve"].includes(p.op) || !p.copy) return { error: "Invalid draft." };
+  if (
+    !p.allowMultiple &&
+    p.unitKey &&
+    rows.some((row) => row.id !== p.id && !row.deleted && row.unitKey === p.unitKey)
+  ) {
+    return { error: "That project and unit already have a draft or approved invoice. Open Invoice History." };
+  }
+
+  const r = {
+    id: p.id,
+    copy: p.copy,
+    source: (old && old.source) || p.source || null,
+    unitKey: p.unitKey,
+    number: "",
+    payments: [],
+  };
+
+  if (p.op === "approve") {
+    const date = p.series === "prosper" ? p.periodStart : p.date;
+    if (!settleValidDate(date) || !settleValidDate(p.date)) return { error: "Enter the invoice date." };
+    if (
+      p.series === "prosper" &&
+      rows.some((x) => x.number && !x.deleted && x.periodStart === p.periodStart && x.periodEnd === p.periodEnd)
+    ) {
+      return { error: "This Prosper period already has an approved invoice." };
+    }
+
+    const prefix = "INV-" + date.slice(0, 7) + (p.series === "prosper" ? (Number(date.slice(8)) > 15 ? "B" : "A") : "");
+    const used = rows.map((x) => x.number).filter(Boolean);
+    const n =
+      Math.max(
+        0,
+        ...used
+          .filter((x) => x.startsWith(prefix) && /^\d+$/.test(x.slice(prefix.length)))
+          .map((x) => Number(x.slice(prefix.length)))
+      ) + 1;
+    let number = prefix + String(n).padStart(3, "0");
+
+    if (p.series === "sales") {
+      if (!/^[A-Z]{3}$/.test(p.projectCode || "") || !/^[A-Za-z0-9-]+$/.test(p.unit || "")) {
+        return { error: "Enter a three-letter project code and a valid unit." };
+      }
+      const base = "INV-" + p.date.slice(2, 4) + p.date.slice(5, 7) + "-" + p.projectCode + "-" + p.unit.toUpperCase();
+      number = base;
+      if (!p.allowRevision && rows.some((x) => !x.deleted && x.number === base)) {
+        return { error: "This invoice number already exists. Open its approved record." };
+      }
+      let revision = 1;
+      while (used.includes(number)) {
+        revision++;
+        number = base + "-R" + revision;
+      }
+    }
+
+    Object.assign(r, {
+      fingerprint: p.fingerprint,
+      number,
+      date: p.date,
+      vat: p.vat,
+      wht: p.wht,
+      net: p.net,
+      periodStart: p.periodStart,
+      periodEnd: p.periodEnd,
+    });
+    if (p.receivedOn) r.payments.push({ id: "prosper-" + p.id, date: p.receivedOn, amount: p.net, ref: r.number });
+  }
+
+  const data = JSON.stringify(r);
+  if (Utilities.newBlob(data).getBytes().length > 9000) {
+    return { error: "This sale is too large to save. Shorten the notes and retry." };
+  }
+  store.setProperty(key, data);
+  return { ok: true, invoiceNo: r.number };
 }

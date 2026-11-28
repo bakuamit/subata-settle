@@ -22,13 +22,14 @@ const commission: Omit<Line, "id"> = { description: "Commission", amount: "", ba
 import { profiles, type Developer } from "./vendors";
 const withholdingRates: WithholdingRate[] = [3, 15, 1, 0];
 
-export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale }: {
+export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, onGoToCollections }: {
   initialSale?: SalesCopy;
   invoiceDate: string;
   draftId: string;
   bankAccount: string;
   prosperBankAccount: string;
   canSync: boolean;
+  onGoToCollections?: (invoiceNo: string) => void;
 }) {
   const nextId = useRef(1 + Math.max(0, ...(initialSale?.lines ?? []).map(line => line.id)));
   const [stamp,setStamp]=useState(initialSale?.stamp);
@@ -351,9 +352,11 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
           </fieldset>
         ))}
         </fieldset>
-        <label>Agency<input disabled={!!invoiceNo} value={details.agency || "Subata Holdings Co., Ltd."} onChange={e=>updateDetail("agency",e.target.value)}/></label>
-        <label>Special bonus note<textarea disabled={!!invoiceNo} value={bonusNote} maxLength={600} onChange={e=>setBonusNote(e.target.value)}/></label>
-        <div id="sales-stamp-editor"/>
+        <div className={styles.fields}>
+          <label>Agency<input disabled={!!invoiceNo} value={details.agency || "Subata Holdings Co., Ltd."} onChange={e=>updateDetail("agency",e.target.value)}/></label>
+          <label>Special bonus note<textarea rows={2} disabled={!!invoiceNo} value={bonusNote} maxLength={600} onChange={e=>setBonusNote(e.target.value)}/></label>
+          <div id="sales-stamp-editor"/>
+        </div>
         <div className={styles.actions}>
           <button type="button" disabled={Boolean(invoiceNo) || syncing} onClick={() => {
             const id = nextId.current++;
@@ -377,23 +380,18 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
           </div>
         )}
         {canSync && (
-          <>
-            <h2>Record a bank payment</h2>
-            <div className={styles.fields}>
-              {!invoiceNo && <label>Issued invoice number<input value={saveState.paymentInvoice ?? ""}
-                onChange={(event) => setSaveState((state) => ({ ...state, paymentInvoice: event.target.value }))} /></label>}
-              <label>Bank payment date<input type="date" value={saveState.receiptDate ?? ""}
-                onChange={(event) => setSaveState((state) => ({ ...state, receiptDate: event.target.value }))} /></label>
-              <label>Amount received (THB)<input inputMode="decimal" value={saveState.cash ?? ""}
-                onChange={(event) => setSaveState((state) => ({ ...state, cash: event.target.value }))} /></label>
-              <label>Bank charges (THB)<input inputMode="decimal" value={saveState.charges ?? ""}
-                onChange={(event) => setSaveState((state) => ({ ...state, charges: event.target.value }))} /></label>
-              <button type="button" disabled={syncing || !(invoiceNo || saveState.paymentInvoice?.trim()) ||
-                !saveState.receiptDate || !parseAmount(saveState.cash ?? "") || parseAmount(saveState.charges || "0") === null}
-                onClick={recordReceipt}>Record payment</button>
-            </div>
-            {invoiceNo && <button type="button" onClick={() => window.location.reload()}>Start a new invoice</button>}
-          </>
+          <div className={styles.actions} style={{ marginTop: "0.85rem" }}>
+            {invoiceNo && onGoToCollections && (
+              <button type="button" onClick={() => onGoToCollections(invoiceNo)}>
+                Record payment in Collections →
+              </button>
+            )}
+            {invoiceNo && (
+              <button type="button" onClick={() => window.location.reload()}>
+                Start a new invoice
+              </button>
+            )}
+          </div>
         )}
         {!canSync && <p>Connect Sales Master to issue numbered invoices. You can still save drafts.</p>}
         {saveState.message && <p role="status">{saveState.message}</p>}
