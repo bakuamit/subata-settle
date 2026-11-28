@@ -1,0 +1,373 @@
+.workspace {
+  max-width: 65rem;
+  margin: auto;
+  padding: 1rem;
+  color: #212421;
+}
+.editor, .invoice {
+  margin-block: 1rem;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid #d9dcd6;
+  border-radius: 0.75rem;
+  background: white;
+}
+.workspace h1, .workspace h2 { font-size: 1.65rem; font-weight: 700; }
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; }
+.fields label { display: grid; gap: 0.25rem; }
+.fields input, .fields select, .fields textarea, .editor button {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #777e73;
+  border-radius: 0.35rem;
+  background: white;
+  color: inherit;
+  font-size: 1rem;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.actions button { width: auto; background: #214c39; color: white; }
+.actions button:disabled { opacity: 0.55; }
+.invoiceHeader, .invoiceParties {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.invoiceHeader img { object-fit: contain; }
+.invoiceParties { margin-top: 1rem; }
+.invoice h3 { font-weight: 700; margin: 0.75rem 0 0.25rem; }
+.invoice .address { white-space: pre-line; overflow-wrap: anywhere; }
+.invoice p { margin: 0.25rem 0; }
+.tableWrap { margin-top: 1rem; overflow-x: auto; }
+.invoice table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.invoice caption { text-align: left; font-weight: 600; }
+.invoice th, .invoice td { border-bottom: 1px solid #d9dcd6; padding: 0.55rem; text-align: right; }
+.invoice th:first-child { text-align: left; }
+.invoice th[scope="row"] { text-align: left; }
+.invoice th:nth-child(2) { text-align: left; }
+.taxSummary th:nth-child(2) { text-align: right; }
+.invoice td { white-space: nowrap; }
+.invoice small { display: block; font-weight: normal; }
+.invoice dl { margin: 0 0 0 auto; max-width: 26rem; font-variant-numeric: tabular-nums; }
+.invoice dl div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
+.invoice dl div:last-child { border-top: 1px solid #777e73; font-weight: 700; }
+.invoice {
+  --gold: #e8dece;
+  --gold-edge: #85735d;
+  --gold-ink: #2b2520;
+  border: 2px solid var(--gold-edge);
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+}
+.invoiceHeader > div:last-child {
+  padding: 0.65rem 0.8rem;
+  background: var(--gold);
+  color: var(--gold-ink);
+  border: 1px solid var(--gold-edge);
+}
+.invoiceParties { border: 1px solid var(--gold-edge); padding: 0.7rem; }
+.invoice thead th {
+  background: var(--gold);
+  border: 1px solid var(--gold-edge);
+  color: var(--gold-ink);
+}
+.bankFields { display: grid; gap: 0.24rem; }
+.invoice dl.bankFields { margin: 0; max-width: none; }
+.invoice dl.bankFields > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.55rem;
+  justify-content: start;
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.bankFields dt { min-width: 8ch; font-weight: 750; color: var(--gold-ink); }
+.bankFields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.bankFields .accountNumber { font-weight: 750; font-variant-numeric: tabular-nums; }
+.amountWords {
+  padding: 0.55rem 0;
+  margin: 0 0 0.7rem;
+  border-top: 1px solid var(--gold-edge);
+}
+.invoice .amountWords h3 { margin: 0 0 0.2rem; font-size: 0.85em; }
+.invoice .amountWords p { margin: 0; overflow-wrap: anywhere; }
+.invoiceFooter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: end;
+  margin-top: auto;
+}
+.signatureOnly .director { grid-column: 2; }
+.director {
+  align-self: end;
+  margin: 0 0 0 auto;
+  min-height: 32mm;
+  width: min(60mm, 100%);
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  text-align: center;
+  break-inside: avoid;
+}
+.director span { width: 100%; padding-top: 0.25rem; border-top: 1px solid var(--gold-edge); }
+
+.taxSummary { min-width: 0; font-size: 0.75rem; }
+.taxSummary .tableWrap { margin: 0; }
+.taxSummary table { table-layout: fixed; }
+.taxSummary table th:first-child { width: 42%; }
+.taxSummary table th, .taxSummary table td { padding: 0.3rem 0.35rem; }
+.taxSummary thead th, .taxSummary tbody th { overflow-wrap: anywhere; }
+.taxSummary tfoot th { width: auto; }
+@media screen and (max-width: 34rem) {
+  .invoiceFooter { grid-template-columns: minmax(0, 1fr); }
+  .signatureOnly .director { grid-column: 1; }
+  .taxSummary td { white-space: normal; }
+}
+.customerDetails > div { min-width: 0; overflow-wrap: anywhere; }
+.invoice .customerDetails h3 {
+  color: #5e4527;
+  font-size: 0.8em;
+  margin: 0 0 0.3em;
+  font-weight: 700;
+}
+.invoice .customerName { font-size: 1.13em; font-weight: 700; margin-bottom: 0.3em; }
+.invoiceHeader > div:last-child { text-align: right; align-self: start; }
+.accessPanel {
+  width: min(26rem, calc(100% - 2rem));
+  margin: 12vh auto 3rem;
+  padding: 1.75rem;
+  border: 1px solid #d9dcd6;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+.accessPanel h1 { margin: 0.5rem 0 1rem; font-size: 1.6rem; }
+.accessPanel form { display: grid; gap: 0.55rem; }
+.accessPanel input, .accessPanel button, .sessionBar button {
+  border-radius: 0.35rem;
+  border: 1px solid #777e73;
+  padding: 0.55rem 0.75rem;
+  font: inherit;
+}
+.accessPanel button { background: #214c39; color: white; }
+.accessPanel p { margin-block: 0.4rem; }
+.accessPanel a { color: #214c39; }
+.sessionBar { max-width: 65rem; margin: 1rem auto 0; padding-inline: 1rem; text-align: right; }
+.sessionBar button { background: white; color: #214c39; }
+
+.historyPanel {
+  max-width: 63rem;
+  margin: 0.75rem auto 0;
+  padding: 0 1rem;
+}
+.historyPanel > button, .historyActions button {
+  border: 1px solid #85735d;
+  border-radius: 0.35rem;
+  background: #fff;
+  color: #2b2520;
+  padding: 0.45rem 0.75rem;
+  font: inherit;
+}
+.historyPanel p { margin-top: 0.4rem; }
+.historyList { list-style: none; padding: 0; margin: 0.5rem 0; }
+.historyList li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  border-bottom: 1px solid #d9dcd6;
+  padding: 0.45rem 0;
+}
+.historyActions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+
+@media print {
+  @page { size: A4 portrait; margin: 11mm 12mm; }
+  .editor, .sessionBar, .historyPanel, .workspace[hidden], .workspace[hidden] .invoice { display: none !important; }
+  .workspace, .invoice {
+    margin: 0 !important;
+    max-width: none;
+  }
+  .workspace { padding: 0; }
+  .invoice {
+    border: 0.55mm solid var(--gold-edge);
+    padding: 4.5mm;
+    display: block;
+    font-size: 9pt;
+    line-height: 1.22;
+    print-color-adjust: exact;
+  }
+  .workspace h2 { font-size: 17pt; line-height: 1.12; margin: 0 0 1.5mm; }
+  .invoiceHeader, .invoiceParties {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 5mm;
+    margin: 0 0 3mm;
+  }
+  .invoiceHeader img { width: 15mm; height: 15mm; display: block; }
+  .invoiceHeader > div:first-child p:first-of-type { font-size: 10.5pt; }
+  .invoice .customerName { font-size: 10.5pt; }
+  .invoice .customerDetails h3 { font-size: 8pt; }
+  .invoiceParties { padding: 2.1mm; }
+  .invoiceHeader > div:last-child { padding: 2.3mm 3mm; }
+  .invoice p { margin: 0 0 0.8mm; }
+  .invoice section h3 { font-size: 9pt; margin: 0 0 1mm; }
+  .invoice section h3:not(:first-child) { margin-top: 2mm; }
+  .tableWrap { overflow: visible; margin: 0 0 3mm; }
+  .invoice table { table-layout: auto; }
+  .invoice th, .invoice td { padding: 1.25mm 1.8mm; }
+  .invoice th { overflow-wrap: anywhere; }
+  .invoice small { font-size: 7.5pt; }
+  .invoice dl div { gap: 3mm; padding: 1.05mm 0; }
+  .invoice dl dd { white-space: nowrap; }
+  .invoice dl div:last-child { font-size: 10.5pt; }
+  .invoice .amountWords { margin-bottom: 2mm; padding: 1.5mm 0; break-inside: avoid; }
+  .invoice .amountWords h3, .invoice .amountWords p { font-size: 8.5pt; }
+  .bankFields { gap: 0.65mm; }
+  .invoiceFooter { gap: 5mm; margin-top: 5mm; break-inside: avoid; }
+  .invoice .taxSummary { font-size: 8pt; }
+  .invoice .taxSummary h3 { font-size: 8pt; }
+  .invoice .taxSummary th, .invoice .taxSummary td { padding: 0.85mm 1mm; }
+  .taxSummary .tableWrap { margin: 0; }
+  .invoice .taxSummary small { font-size: 6.8pt; }
+  .invoice .director { min-height: 28mm; }
+  .invoice p, .invoice dl, .invoice tr, .paymentDetails, .director {
+    break-inside: avoid;
+  }
+}
+
+.financeNav, .financePanel {
+  max-width: 63rem;
+  padding: 1.15rem;
+  margin: 1rem auto;
+  background: #fff;
+  border: 1px solid #ded5c7;
+  border-radius: 0.65rem;
+}
+.financeNav h1, .financePanel h2 { margin: 0 0 0.7rem; }
+.financeNav > div, .financeMetrics { display: flex; gap: 0.55rem; flex-wrap: wrap; }
+.financeNav button, .financePanel button, .financePanel a {
+  border: 1px solid #85735d;
+  border-radius: 0.35rem;
+  padding: 0.4rem 0.6rem;
+  font: inherit;
+  color: #2b2520;
+  background: #fff;
+}
+.financeNav button[aria-pressed="true"] { background: #e8dece; font-weight: 700; }
+.financePanel a { display: inline-block; text-decoration: underline; }
+.financePanel p, .financePanel details { margin-block: 0.55rem; }
+.financePanel summary { cursor: pointer; }
+.financePanel label { display: grid; gap: 0.2rem; margin-block: 0.55rem; }
+.financePanel input, .financePanel select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.45rem;
+  border: 1px solid #85735d;
+  border-radius: 0.35rem;
+  background: #fff;
+  color: #2b2520;
+  font: inherit;
+}
+.financeControls > label { max-width: 32rem; }
+.saleFields { min-width: 0; border: 0; margin: 0; padding: 0; }
+.saleFields h3 { margin: 1.3rem 0 .5rem; }
+.saleFields details { border-top: 1px solid #ded5c7; padding: .65rem 0; }
+.saleFields button, .saleFields select, .perks label { cursor: pointer; }
+.saleFields button[type=submit] { margin-top: .75rem; background: #332e29; color: white; padding: .7rem 1rem; }
+.saleFields output { color: #38352e; font-weight: 600; }
+.perks { min-width: 0; border: 0; display: flex; gap: .5rem 1rem; flex-wrap: wrap; }
+.perks label { display: flex; align-items: center; gap: .5rem; }
+.perks input { width: auto; }
+.financeControls > button, .financeControls > a { margin: 0.3rem 0.3rem 0.3rem 0; }
+.financeForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  align-items: end;
+  gap: 0.55rem;
+  margin-block: 0.7rem;
+}
+.financeForm :is(label, button) { margin: 0; }
+.financeMetrics > div { min-width: 9rem; padding: 0.55rem 0.7rem; background: #eee7db; }
+.financeMetrics strong { display: block; font-size: 1.2rem; }
+.financePanel table { width: 100%; border-collapse: collapse; }
+.financePanel th, .financePanel td { border-bottom: 1px solid #ded5c7; text-align: left; padding: 0.5rem; }
+.bankEvidence { display: block; max-width: 100%; max-height: 24rem; margin: 0.55rem 0; }
+.paymentReceipt { border: 1px solid #85735d; padding: 1rem; margin-top: 1rem; }
+.paymentReceipt h2 { margin-top: 0.2rem; }
+.paymentReceipt dl > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 0.5rem; }
+.paymentReceipt dt { font-weight: 700; }
+@media screen and (max-width: 65rem) {
+  .financeNav, .financePanel { margin-inline: 1rem; }
+}
+@media print {
+  .financeNav, .financeControls, .invoiceArea[hidden] { display: none !important; }
+  .financePanel { padding: 0; margin: 0; border: 0; }
+  .paymentReceipt { border: 0.55mm solid #85735d; padding: 7mm; margin: 0; font-size: 10pt; }
+  .paymentReceipt dl > div { padding-block: 1.5mm; }
+}
+
+@media print { .draftPreview { display: none !important; } }
+
+.ledgerReport { min-width: 0; }
+.financeForm :is(button, select) { cursor: pointer; transition: background-color 180ms; }
+.financeForm :is(button, select):hover { background: #f3eee5; }
+@media (prefers-reduced-motion: reduce) { .financeForm :is(button, select) { transition: none; } }
+.measureLedger { position: absolute; left: 0; width: 276mm !important; max-width: none; zoom: 1 !important; }
+.measureLedger, .ledgerReport { overflow-wrap: anywhere; }
+.measureLedger, .measureLedger table { font: 10pt/1.3 Arial, sans-serif; }
+.measureLedger table { table-layout: fixed; }
+.measureLedger .tableWrap { overflow: visible; margin: 3mm 0; }
+.measureLedger :is(td, th) { padding: 2mm; }
+@media print {
+  @page ledger { size: A4 landscape; margin: 10mm; }
+  .financePanel:has(.ledgerReport) { page: ledger; max-width: none; width: auto; }
+  .ledgerReport { zoom: var(--ledger-scale, 1); width: 276mm; font: 10pt/1.3 Arial, sans-serif; }
+  .ledgerReport table { table-layout: fixed; font: inherit; }
+  .ledgerReport .tableWrap { overflow: visible; margin: 3mm 0; }
+  .ledgerReport :is(td, th) { padding: 2mm; vertical-align: top; }
+  .ledgerReport thead { display: table-header-group; }
+  .ledgerReport tr { break-inside: avoid; }
+}
+@media print {
+  .singlePageLedger { position: relative; height: 189mm; overflow: hidden; }
+  .singlePageLedger .ledgerReport { position: absolute; top: 0; left: 0; zoom: 1; transform: scale(var(--ledger-scale, 1)); transform-origin: top left; }
+}
+@media print {
+  .financeControls:has(.taxPrint) { display: block !important; }
+  .financeControls:has(.taxPrint) > :not(.taxPrint), .taxPrint :is(form, fieldset, button, label, details, [role=status]) { display: none !important; }
+  .taxPrint { color: black; font: 10pt/1.35 Arial, sans-serif; overflow-wrap: anywhere; }
+  .taxPrint .tableWrap { overflow: visible; }
+  .taxPrint table { table-layout: fixed; }
+  .taxPrint tr { break-inside: avoid; }
+}
+.stampControls { margin-top: .5rem; font-size: .85rem; }
+@media print { .stampControls { display: none !important; } }
+.salePrint { display: none; }
+.saleFeedback { color: #8b2019; font-weight: 600; scroll-margin: 8rem; }
+@media print {
+  body[data-print-sale] .financeNav, body[data-print-sale] .sessionBar,
+  body[data-print-sale] .invoiceArea, body[data-print-sale] .financePanel > :not(.salePrint) { display: none !important; }
+  body[data-print-sale] .salePrint { display: block; font: 9pt/1.2 Arial, sans-serif; color: black; }
+  body[data-print-sale] .salePrint table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+  body[data-print-sale] .salePrint th, body[data-print-sale] .salePrint td { padding: 1.1mm 2mm; overflow-wrap: anywhere; }
+  body[data-print-sale] .salePrint th { width: 48%; }
+  body[data-print-sale] .salePrint tr { break-inside: avoid; }
+  body[data-print-sale] .salePrint h1 { font-size: 15pt; margin-bottom: 3mm; }
+}
+.customerDetails > div:last-child { border: 1px solid #aaa; padding: 2mm; font-size: .85rem; }
+.bonusNote { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media print {
+  .invoice { min-height: 265mm; display: flex; flex-direction: column; }
+  .invoiceFooter { margin-top: auto; padding-top: 8mm; }
+  .customerDetails > div:last-child { font-size: 8.5pt; }
+  .bonusNote { font-size: 8pt; }
+}

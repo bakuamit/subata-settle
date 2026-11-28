@@ -1,0 +1,111 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { openEditableInvoices, saveEditableInvoice, deleteDraft, deleteTestInvoice } from "./history-actions";
+import type { EditableInvoice, EncryptedInvoice, InvoiceCopy } from "./history-types";
+import { formatInvoiceDate } from "./invoice-format";
+import styles from "./preview.module.css";
+
+const prefix = "subata-settle.invoice.";
+const pageSize = 20;
+
+export function savedOnDevice() {
+  const items: EncryptedInvoice[] = [];
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(prefix)) continue;
+    try {
+      const copy = JSON.parse(localStorage.getItem(key) ?? "null") as EncryptedInvoice | null;
+      if (copy?.token) items.push(copy);
+    } catch {
+      // A damaged browser record should not hide the rest of the history.
+    }
+  }
+  return items.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export async function saveToInvoiceHistory(copy: InvoiceCopy) {
+  const { record, shared, error } = await saveEditableInvoice(copy);
+  if (!record) throw new Error(error || "Could not save this draft.");
+  try {
+    const key = prefix + record.id;
+    const previous = JSON.parse(localStorage.getItem(key) ?? "null") as EncryptedInvoice | null;
+    if (!previous?.issued || copy.invoiceNo) localStorage.setItem(key, JSON.stringify(record));
+  } catch {
+    if (!shared) throw new Error("The browser could not store this invoice. Keep this page open and retry.");
+  }
+  return shared ? "Saved to shared Invoice History." : "Saved to Invoice History on this browser.";
+}
+
+export function InvoiceHistoryPanel({ onOpen }: {
+  onOpen: (record: EditableInvoice, reuse: boolean, print?:boolean) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const [items, setItems] = useState<EditableInvoice[]>([]);
+  const [fetched, setFetched] = useState(0);
+  const [more, setMore] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  function load(reset: boolean) {
+    setProblem("");
+    startTransition(async () => {
+      try {
+        const stored = savedOnDevice();
+        const offset = reset ? 0 : fetched;
+        const response = await openEditableInvoices(stored.slice(offset, offset + pageSize), reset || shared);
+        setShared(response.shared);
+        setItems(current => {
+          const byId = new Map((reset ? [] : current).map(record => [record.id, record]));
+          for (const record of response.records) byId.set(record.id, record);
+          return [...byId.values()].sort((a, b) => b.savedAt - a.savedAt);
+        });
+        setFetched(offset + pageSize);
+        setMore(stored.length > offset + pageSize);
+        if (stored.length && !response.records.length) setProblem("Could not open the saved copies. Unlock Settle again and retry.");
+      } catch {
+        setProblem("Could not load invoice history. Try refreshing.");
+      }
+    });
+  }
+
+  return (
+    <section className={styles.historyPanel} aria-label="Invoice History">
+      <button type="button" aria-expanded={expanded} onClick={() => {
+        if (!expanded) load(true);
+        setExpanded(!expanded);
+      }}>Invoice History</button>
+      {expanded && <>
+        <p>{shared ? "Shared invoice history" : "Saved on this browser"}</p><p>Open edits the saved draft or views an approved invoice. Copy starts a separate draft for a new sale. Approved invoices retain their numbers and amounts.</p>
+        {pending && <p role="status">Loading saved invoices…</p>}
+        {problem && <p role="alert">{problem}</p>}
+        {!pending && !problem && items.length === 0 && <p>No saved invoices yet.</p>}
+        {items.length > 0 && <ul className={styles.historyList}>
+          {items.map(record => {
+            const title = record.series === "prosper" ? "Prosper Hospitality"
+              : [record.details.client || record.billTo, record.details.unit].filter(Boolean).join(" · ") || "Sales invoice";
+            const date = formatInvoiceDate(record.series === "prosper" ? record.date : record.details.date);
+            return (
+              <li key={record.id}>
+                <div><strong>{title}</strong><br /><small>{[record.invoiceNo || "Draft", date].filter(Boolean).join(" · ")}</small></div>
+                <div className={styles.historyActions}>
+                  <button type="button" onClick={() => { onOpen(record, false); setExpanded(false); }}>
+                    {record.invoiceNo ? "Open saved invoice" : "Open / edit draft"}
+                  </button>
+                  {record.series==="sales" && <button type="button" onClick={()=>{onOpen(record,false,true);setExpanded(false)}}>{record.invoiceNo?"Print / Save PDF":"Print draft / Save PDF"}</button>}
+                  {record.invoiceNo && <button type="button" disabled={pending} onClick={()=>{
+                    if(!window.confirm("Delete test invoice "+record.invoiceNo+"? Confirm it was only a test and has not been sent to the vendor. It will leave active history, taxes and ledger. Its number stays reserved in the audit record."))return;
+                    startTransition(async()=>{try{const res=await deleteTestInvoice(record);if(res.error)throw Error(res.error);localStorage.removeItem(prefix+record.id);setItems(items=>items.filter(x=>x.id!==record.id));}catch(e){setProblem((e as Error).message)}});
+                  }}>Delete test invoice</button>}
+                  {!record.invoiceNo && <button type="button" disabled={pending} onClick={()=>{if(!window.confirm("Delete this draft? The underlying sale will be retained."))return;startTransition(async()=>{try{const res=await deleteDraft(record);if(res.error)throw Error(res.error);localStorage.removeItem(prefix+record.id);setItems(items=>items.filter(x=>x.id!==record.id));}catch(e){setProblem((e as Error).message)}})}}>Delete draft</button>}
+                  <button type="button" onClick={() => { onOpen(record, true); setExpanded(false); }}>Copy for new sale</button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>}
+        {more && <button type="button" disabled={pending} onClick={() => load(false)}>Load more</button>}
+      </>}
+    </section>
+  );
+}
