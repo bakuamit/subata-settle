@@ -6,6 +6,22 @@ import { formatInvoiceDate } from "./invoice-format";
 import { profiles } from "./vendors";
 import styles from "./preview.module.css";
 
+export function ledgerTotals(rows: LedgerRow[]) {
+  return rows.reduce(
+    (sum, row) => ({
+      billed: sum.billed + BigInt(row.expected),
+      received: sum.received + row.received,
+      outstanding: sum.outstanding + (row.balance > 0 ? row.balance : BigInt(0)),
+      excess: sum.excess + (row.balance < 0 ? -row.balance : BigInt(0)),
+    }),
+    { billed: BigInt(0), received: BigInt(0), outstanding: BigInt(0), excess: BigInt(0) }
+  );
+}
+
+export function collectionRate(received: bigint, billed: bigint) {
+  return billed > 0 ? Number((received * BigInt(1000) + billed / BigInt(2)) / billed) / 10 : 0;
+}
+
 export function LedgerReport({
   rows,
   loading,
@@ -37,14 +53,8 @@ export function LedgerReport({
       ...rows.map((row) => row.developerName),
     ]),
   ].sort();
-  const totals = filtered.reduce(
-    (sum, row) => ({
-      received: sum.received + row.received,
-      outstanding: sum.outstanding + (row.balance > 0 ? row.balance : BigInt(0)),
-      excess: sum.excess + (row.balance < 0 ? -row.balance : BigInt(0)),
-    }),
-    { received: BigInt(0), outstanding: BigInt(0), excess: BigInt(0) }
-  );
+  const totals = ledgerTotals(filtered);
+  const rate = collectionRate(totals.received, totals.billed);
 
   useEffect(() => {
     function prepare() {
@@ -111,14 +121,20 @@ export function LedgerReport({
           </p>
           {warning && <p>{warning}</p>}
           <div className={styles.financeMetrics}>
+            <div className={styles.primaryMetric}>
+              Total billed (THB)<strong>{money(totals.billed)}</strong>
+            </div>
             <div>
               Bank received (THB)<strong>{money(totals.received)}</strong>
             </div>
             <div>
-              Outstanding (THB)<strong>{money(totals.outstanding)}</strong>
+              Outstanding balance (THB)<strong>{money(totals.outstanding)}</strong>
             </div>
             <div>
               Overpayments (THB)<strong>{money(totals.excess)}</strong>
+            </div>
+            <div>
+              Collection rate<strong>{rate.toFixed(1)}%</strong>
             </div>
           </div>
           {invalid ? (
@@ -212,6 +228,20 @@ export function LedgerReport({
                     );
                   })}
                 </tbody>
+                <tfoot className={styles.ledgerTotals}>
+                  <tr>
+                    <th scope="row" colSpan={2}>Totals</th>
+                    <td>{money(totals.billed)}</td>
+                    <td>{money(totals.received)}</td>
+                    <td>
+                      Due {money(totals.outstanding)}
+                      <br />
+                      Overpaid {money(totals.excess)}
+                    </td>
+                    <td />
+                    {onRecordPayment && <td className={styles.noPrint} />}
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}

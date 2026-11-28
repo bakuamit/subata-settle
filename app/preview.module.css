@@ -235,9 +235,8 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 }
 
 .sessionBar {
-  max-width: 63rem;
+  width: min(92vw, 90rem);
   margin: 0.85rem auto 0;
-  padding-inline: 1rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -337,7 +336,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 
 /* Website-like Branded App Shell */
 .financeNav {
-  max-width: 63rem;
+  width: min(92vw, 90rem);
   margin: 0.65rem auto 1rem;
   background: linear-gradient(135deg, #183728 0%, #214c39 100%);
   color: #fff;
@@ -485,7 +484,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 }
 .sectionHeader h3 { margin: 0; color: #183728; }
 
-/* Sub-tabs inside Collections & Ledger */
+/* Collections views */
 .subTabs {
   display: flex;
   flex-wrap: wrap;
@@ -494,7 +493,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   margin-bottom: 1rem;
   border-bottom: 1px solid #e5dfd3;
 }
-.subTabs button[aria-selected="true"] {
+.subTabs button[aria-pressed="true"] {
   background: #214c39;
   color: #fff;
   border-color: #214c39;
@@ -558,8 +557,33 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 .paymentReceipt h2 { margin-top: 0.2rem; }
 .paymentReceipt dl > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 0.5rem; }
 .paymentReceipt dt { font-weight: 700; }
-@media screen and (max-width: 65rem) {
-  .financeNav, .financePanel { margin-inline: 1rem; }
+@media screen {
+  .appShell {
+    width: min(92vw, 90rem);
+    margin: 0 auto 1.5rem;
+    display: grid;
+    gap: 1rem;
+    align-items: start;
+  }
+  .appContent { min-width: 0; }
+  .appContent .financePanel { max-width: none; margin: 0; overflow-wrap: anywhere; }
+  .appContent .workspace { max-width: none; padding: 0; }
+  .appContent .financeForm label { min-width: 0; }
+  .sectionHeader { flex-wrap: wrap; }
+}
+@media screen and (min-width: 72rem) {
+  .appShell { grid-template-columns: minmax(0, 1fr) 21rem; }
+  .insightsRail {
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+  }
+}
+@media screen and (max-width: 47.99rem) {
+  .sessionBar, .financeNav, .appShell { width: calc(100% - 1.5rem); }
+  .appContent .financePanel { padding: 1rem; }
+  .paymentReceipt dl > div { grid-template-columns: minmax(0, 1fr); gap: 0.125rem; margin-bottom: 0.5rem; }
 }
 @media print {
   .financeNav, .financeControls, .invoiceArea[hidden], .subTabs { display: none !important; }
@@ -624,3 +648,86 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   .customerDetails > div:last-child { font-size: 8.5pt; }
   .bonusNote { font-size: 8pt; }
 }
+
+.soonBadge {
+  display: inline-block;
+  margin-inline-start: 0.45rem;
+  padding: 0.12rem 0.4rem;
+  border-radius: 999px;
+  background: #eadabb;
+  color: #503d24;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.roadmapGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.85rem;
+}
+.roadmapGrid h4 { margin: 0; color: #183728; }
+.expenseCategories { padding-inline-start: 1.25rem; }
+.expenseCategories li + li { margin-top: 0.35rem; }
+
+.insightsRail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.85rem;
+  min-width: 0;
+}
+.insightCard {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid #ded5c7;
+  border-radius: 0.85rem;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.insightCard h2 { font-size: 1rem; color: #183728; }
+.insightCard p { font-size: 0.9rem; color: #5b635d; }
+.insightValues, .insightActions, .workbookLinks { display: grid; gap: 0.4rem; }
+.insightValues > div, .insightProgress > div, .insightActions button, .recentCollections li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.insightValues dd, .insightProgress strong, .insightActions strong, .recentCollections strong {
+  color: #183728;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.insightProgress { display: grid; gap: 0.35rem; }
+.insightProgress progress {
+  appearance: none;
+  width: 100%;
+  height: 0.5rem;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e6eae4;
+  color: #346347;
+}
+.insightProgress progress::-webkit-progress-bar { background: #e6eae4; }
+.insightProgress progress::-webkit-progress-value { background: #346347; }
+.insightProgress progress::-moz-progress-bar { background: #346347; }
+.insightActions button {
+  padding: 0.4rem 0.55rem;
+  border: 1px solid #e2dacb;
+  border-radius: 0.4rem;
+  background: #fcfaf6;
+  color: #2b332d;
+  font-size: 0.88rem;
+  text-align: left;
+}
+.insightActions button:hover:not(:disabled) { background: #f4efe6; }
+.recentCollections { margin: 0; padding: 0; list-style: none; }
+.recentCollections li + li { border-top: 1px solid #e7e1d6; margin-top: 0.4rem; padding-top: 0.4rem; }
+.recentCollections small { display: block; }
+.insightProgress small, .recentCollections small { color: #5b635d; }
+.workbookLinks a { color: #214c39; font-weight: 600; text-underline-offset: 0.15em; }
+.financeMetrics > .primaryMetric { border-color: #72927c; background: #e7efe8; }
+.ledgerTotals { background: #f5efe4; font-weight: 700; }
