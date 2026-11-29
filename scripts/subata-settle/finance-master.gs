@@ -1,0 +1,222 @@
+// Bound Apps Script for "Subata Realty | Finance & Management Master Ledger"
+// Spreadsheet ID: 1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k
+// Script Properties required:
+//   FINANCE_SECRET = <random strong passphrase matching Vercel FINANCE_SHEETS_SECRET>
+// Optional Script Property:
+//   EXPENSE_RECEIPTS_FOLDER_ID = <Google Drive folder ID for uploaded receipt photos>
+// Deploy as Web app: Execute as Me, Who has access: Anyone.
+
+const FINANCE_MASTER_ID = "1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k";
+
+const ENTRY_SHEETS = {
+  Amit: "12 Amit Entry",
+  Aneesh: "13 Aneesh Entry",
+  Alaknanda: "14 Alaknanda Entry",
+};
+
+function doPost(e) {
+  try {
+    const { secret, payload } = JSON.parse(e.postData.contents);
+    const configured = PropertiesService.getScriptProperties().getProperty("FINANCE_SECRET");
+    if (!configured || secret !== configured) {
+      return jsonOut({ error: "Unauthorized." });
+    }
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(8000)) {
+      return jsonOut({ error: "Finance Master Ledger is busy. Please retry." });
+    }
+    try {
+      const ss = SpreadsheetApp.openById(FINANCE_MASTER_ID);
+      if (payload.action === "meta") return jsonOut(readMeta(ss));
+      if (payload.action === "addExpense") return jsonOut(addExpense(ss, payload.expense || {}));
+      return jsonOut({ error: "Unknown action." });
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return jsonOut({ error: err && err.message ? err.message : "Finance Master unavailable." });
+  }
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function readMeta(ss) {
+  const listsSheet = ss.getSheetByName("08 Lists & Rules");
+  const categories = [];
+  const countries = [];
+  const currencies = [];
+  const businessStatuses = [];
+  const paymentStatuses = [];
+
+  if (listsSheet) {
+    const rows = listsSheet.getDataRange().getValues().slice(1);
+    for (const r of rows) {
+      if (r[1]) businessStatuses.push(String(r[1]).trim());
+      if (r[3]) paymentStatuses.push(String(r[3]).trim());
+      if (r[5]) categories.push(String(r[5]).trim());
+      if (r[6]) countries.push(String(r[6]).trim());
+      if (r[7]) currencies.push(String(r[7]).trim());
+    }
+  }
+
+  const totals = { THB: 0, INR: 0, USD: 0 };
+  const byPayer = {};
+  const recent = [];
+
+  Object.entries(ENTRY_SHEETS).forEach(([payer, sheetName]) => {
+    const sh = ss.getSheetByName(sheetName);
+    byPayer[payer] = { THB: 0, INR: 0, USD: 0, count: 0 };
+    if (!sh) return;
+    const values = sh.getDataRange().getValues();
+    for (let i = 1; i < values.length; i++) {
+      const row = values[i];
+      const fCol = String(row[5] || "").trim();
+      if (fCol.toLowerCase() === "total spent") break;
+      const dateVal = row[1];
+      const amt = Number(row[6]);
+      const purpose = String(row[10] || "").trim();
+      if (!dateVal && !purpose && !Number.isFinite(amt)) continue;
+      if (!Number.isFinite(amt) || amt <= 0 || !fCol) continue;
+
+      const curr = fCol.toUpperCase();
+      if (totals[curr] !== undefined) totals[curr] = Math.round((totals[curr] + amt) * 100) / 100;
+      if (byPayer[payer][curr] !== undefined) {
+        byPayer[payer][curr] = Math.round((byPayer[payer][curr] + amt) * 100) / 100;
+      }
+      byPayer[payer].count += 1;
+
+      const dateStr =
+        dateVal instanceof Date
+          ? Utilities.formatDate(dateVal, "Asia/Bangkok", "yyyy-MM-dd")
+          : String(dateVal || "");
+
+      recent.push({
+        rowNumber: i + 1,
+        payer,
+        date: dateStr,
+        country: String(row[4] || ""),
+        currency: curr,
+        amount: amt,
+        vendor: String(row[7] || ""),
+        category: String(row[8] || ""),
+        purpose,
+        paymentMethod: String(row[13] || ""),
+        businessStatus: String(row[14] || ""),
+        paymentStatus: String(row[15] || ""),
+        evidenceUrl: String(row[16] || ""),
+        postingStatus: String(row[20] || ""),
+      });
+    }
+  });
+
+  recent.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.rowNumber - a.rowNumber);
+
+  return {
+    ok: true,
+    lists: {
+      categories: categories.length ? categories : ["Marketing", "Travel & Site Visits", "Software & Technology", "Client Entertainment", "Accounting & Legal", "Office & Admin"],
+      countries: countries.length ? countries : ["Thailand", "India", "Other"],
+      currencies: currencies.length ? currencies : ["THB", "INR", "USD"],
+      businessStatuses: businessStatuses.length ? businessStatuses : ["Business", "Needs Review", "Personal"],
+      paymentStatuses: paymentStatuses.length ? paymentStatuses : ["Paid", "Unpaid", "Pending"],
+    },
+    totals,
+    byPayer,
+    recent: recent.slice(0, 30),
+  };
+}
+
+function getReceiptsFolder() {
+  const configuredId = PropertiesService.getScriptProperties().getProperty("EXPENSE_RECEIPTS_FOLDER_ID");
+  if (configuredId) {
+    try {
+      return DriveApp.getFolderById(configuredId);
+    } catch (_) {}
+  }
+  const existing = DriveApp.getFoldersByName("Subata Settle Expense Receipts");
+  if (existing.hasNext()) return existing.next();
+  return DriveApp.createFolder("Subata Settle Expense Receipts");
+}
+
+function addExpense(ss, exp) {
+  const payer = String(exp.payer || "").trim();
+  const sheetName = ENTRY_SHEETS[payer];
+  if (!sheetName) return { error: "Invalid payer. Choose Amit, Aneesh, or Alaknanda." };
+  const sh = ss.getSheetByName(sheetName);
+  if (!sh) return { error: "Missing entry sheet: " + sheetName };
+
+  const date = String(exp.date || "").trim();
+  const amount = Number(exp.amount);
+  const currency = String(exp.currency || "THB").trim().toUpperCase();
+  const purpose = String(exp.purpose || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(amount) || amount <= 0 || !purpose) {
+    return { error: "Enter a valid date, positive amount, and purpose." };
+  }
+
+  let evidenceUrl = String(exp.evidenceUrl || "").trim();
+  if (exp.receiptBase64 && exp.receiptMime) {
+    const bytes = Utilities.base64Decode(String(exp.receiptBase64));
+    const safeName = (payer + "_" + date + "_" + (exp.receiptName || "receipt.jpg")).replace(/[^A-Za-z0-9._-]/g, "_");
+    const blob = Utilities.newBlob(bytes, String(exp.receiptMime), safeName);
+    const folder = getReceiptsFolder();
+    const file = folder.createFile(blob);
+    evidenceUrl = file.getUrl();
+  }
+
+  // Find the first unused row BEFORE any summary/Total Spent row
+  const values = sh.getDataRange().getValues();
+  let targetRow = -1;
+  let summaryRow = -1;
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    const fCol = String(row[5] || "").trim().toLowerCase();
+    if (fCol === "total spent") {
+      summaryRow = i + 1;
+      break;
+    }
+    const hasData = Boolean(row[1] || row[6] || row[10]);
+    if (!hasData) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  if (targetRow === -1) {
+    if (summaryRow > 1) {
+      sh.insertRowBefore(summaryRow);
+      targetRow = summaryRow;
+    } else {
+      targetRow = sh.getLastRow() + 1;
+    }
+  }
+
+  const rowValues = [
+    "WEB", // A: Entry Status (system)
+    date, // B: Date
+    "EXPENSE", // C: Type
+    payer, // D: Payer
+    String(exp.country || (currency === "INR" ? "India" : "Thailand")).trim(), // E: Country
+    currency, // F: Currency
+    Math.round(amount * 100) / 100, // G: Amount
+    String(exp.vendor || "").trim(), // H: Vendor / Payee
+    String(exp.category || "Office & Admin").trim(), // I: Category
+    String(exp.subcategory || "").trim(), // J: Subcategory
+    purpose, // K: Purpose
+    String(exp.property || "").trim(), // L: Client / Property
+    String(exp.trip || "").trim(), // M: Trip / Campaign
+    String(exp.paymentMethod || "").trim(), // N: Payment Method
+    String(exp.businessStatus || "Business").trim(), // O: Business Status
+    String(exp.paymentStatus || "Paid").trim(), // P: Payment Status
+    evidenceUrl, // Q: Evidence URL
+    "", // R: Related Transaction ID
+    String(exp.notes || "").trim(), // S: Notes
+    "", // T: Transaction ID (system)
+    "Pending Review", // U: Posting Status (system)
+    new Date().toISOString(), // V: Recorded At (system)
+  ];
+
+  sh.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
+  return { ok: true, rowNumber: targetRow, evidenceUrl };
+}

@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { InvoicePreview } from "./invoice-preview";
-import { collectionRate, LedgerReport, ledgerTotals } from "./ledger-report";
+import { LedgerReport } from "./ledger-report";
 import { SaleInput } from "./sale-input";
 import type { SalesCopy } from "./history-types";
 import { parseAmount } from "./amounts";
 import { formatInvoiceDate } from "./invoice-format";
-import { bookOverview, openEditableInvoices } from "./history-actions";
+import { openEditableInvoices } from "./history-actions";
 import type { EditableInvoice } from "./history-types";
 import { savedOnDevice } from "./invoice-history-panel";
 import { buildLedger, money } from "./finance-model";
@@ -19,36 +19,63 @@ import { InvoiceTaxes } from "./invoice-taxes";
 import type { BookRow, BookStorage } from "./books";
 import type { TaxData } from "./tax-model";
 import { PaymentReceipt } from "./payment-receipt";
+import { getExpenseMeta, submitExpense, type ExpenseMeta, type ExpensePayer } from "./expense-sync";
 import styles from "./preview.module.css";
 
-const sheet = "https://docs.google.com/spreadsheets/d/1j_-TGhxNVz0RcGQngkIW_j2F96hRLMAZHqMu8_dtrmg/edit";
-const financeSheet = "https://docs.google.com/spreadsheets/d/1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k/edit";
-const expenseCategories = [
-  "Marketing & Lead Gen",
-  "Phuket Travel & Site Visits",
-  "Accounting & Legal",
-  "Buyer Cashback & Concessions",
-  "Sub-Agent Payouts",
-  "Software / Office / Admin",
-];
-const roadmap = [
-  ["Business Expenses & P&L", "Track THB, INR and USD expenses and see operating profit."],
-  ["Commission Pipeline & Milestones", "Track expected commissions from booking through handover."],
-  ["Buyer Cashback & Sub-Agent Splits", "Track commitments, due dates and payouts per sale."],
-  ["Monthly Accountant Export Pack", "Export invoices, receipts, expenses and tax records by month."],
-];
+const salesMasterSheet = "https://docs.google.com/spreadsheets/d/1j_-TGhxNVz0RcGQngkIW_j2F96hRLMAZHqMu8_dtrmg/edit";
+const financeMasterSheet = "https://docs.google.com/spreadsheets/d/1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k/edit";
+
 const tabs = [
   ["overview", "Overview"],
   ["input", "Sale Input"],
   ["invoice", "Invoices"],
   ["collections", "Collections"],
   ["ledger", "Ledger"],
-  ["withholding", "Tax Summary"],
   ["expenses", "Expenses"],
-
+  ["withholding", "Tax Summary"],
 ] as const;
 type Tab = (typeof tabs)[number][0];
 type CollectionView = "payment" | "receipt";
+
+const plannedExpenseCategories = [
+  { name: "Marketing & Lead Generation", desc: "Meta/Google ads, property portals, photography & video shoots" },
+  { name: "Phuket Travel & Site Visits", desc: "Flights, fuel, client hospitality, and developer site tours" },
+  { name: "Accounting & Legal", desc: "Monthly bookkeeping, VAT/WHT filings, audit, and contract review" },
+  { name: "Buyer Cashback & Concessions", desc: "Promised buyer rebates and closing-cost credits" },
+  { name: "Sub-Agent & Referral Payouts", desc: "Co-broker commission splits and referral fees" },
+  { name: "Software, Office & Admin", desc: "Workspace, domain/hosting, CRM tools, and Phuket office costs" },
+];
+
+const phase2Modules = [
+  {
+    id: "expenses",
+    title: "Business Expenses & P&L",
+    tag: "Phase 2 · Next up",
+    desc: "Log THB, INR & USD operating expenses with receipt uploads so Settle shows real net profit alongside commission revenue.",
+    actionLabel: "Preview Expenses tab",
+  },
+  {
+    id: "pipeline",
+    title: "Commission Pipeline & Milestones",
+    tag: "Phase 2 · Planned",
+    desc: "Track booked units through Contract, Down Payment, and Handover so you know exactly when each developer invoice can be raised.",
+    actionLabel: "Open Sale Input",
+  },
+  {
+    id: "payouts",
+    title: "Buyer Cashback & Sub-Agent Splits",
+    tag: "Phase 2 · Planned",
+    desc: "Match promised buyer rebates and co-broker fees against gross developer commissions to protect your true net margin.",
+    actionLabel: "View Ledger",
+  },
+  {
+    id: "accountant",
+    title: "Monthly Accountant Export Pack",
+    tag: "Phase 2 · Planned",
+    desc: "One-click monthly bundle of Tax Invoices, Bank Receipts, VAT PP30 totals, and WHT Section 50 Bis status for your accountant.",
+    actionLabel: "Open Tax Summary",
+  },
+] as const;
 
 async function loadIssuedHistory() {
   const local = savedOnDevice().filter((copy) => copy.issued);
@@ -85,6 +112,12 @@ export function FinanceWorkspace({
   canSync: boolean;
 }) {
   const [active, setActive] = useState<Tab>("overview");
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [expenseMeta, setExpenseMeta] = useState<ExpenseMeta>();
+  const [expPayer, setExpPayer] = useState<ExpensePayer>("Amit");
+  const [expCurrency, setExpCurrency] = useState("THB");
+  const [expCountry, setExpCountry] = useState("Thailand");
+  const [expStatus, setExpStatus] = useState("");
   const [collectionView, setCollectionView] = useState<CollectionView>("payment");
   const [sale, setSale] = useState<SalesCopy>();
   const [records, setRecords] = useState<FinanceRecord[]>([]);
@@ -92,7 +125,6 @@ export function FinanceWorkspace({
   const [taxData, setTaxData] = useState<TaxData>();
   const [bookRows, setBookRows] = useState<BookRow[]>([]);
   const [paidDates, setPaidDates] = useState<Record<string, string>>({});
-  const [adminOpen, setAdminOpen] = useState(false);
   const [storageInfo, setStorageInfo] = useState<BookStorage>();
   const [masterMessage, setMasterMessage] = useState("");
   const [history, setHistory] = useState<EditableInvoice[]>([]);
@@ -164,40 +196,48 @@ export function FinanceWorkspace({
     }
   }, [active, canSync, taxData, loadedOnce]);
 
+  useEffect(() => {
+    if ((active === "expenses" || active === "overview") && !expenseMeta) {
+      getExpenseMeta().then(setExpenseMeta).catch(() => {});
+    }
+  }, [active, expenseMeta]);
+
   const ledger = buildLedger(history, records, master).map((item) => ({
     ...item,
     // The Sales Master balance already includes posted credits.
     received: item.received + item.unposted,
     balance: item.balance - item.unposted,
   }));
-  const openInvoices = ledger.filter((item) => item.balance > 0);
-  const pendingCertificates = ledger.filter((item) => BigInt(item.withholding) > 0 && !item.certificateDate);
-  const { billed, received, outstanding } = ledgerTotals(ledger);
-  const rate = collectionRate(received, billed);
-  const recentCollections = records
-    .filter((item): item is BankPayment => item.kind === "payment")
-    .reverse()
+  const row = ledger.find((item) => item.reference === reference) ?? ledger[0];
+  const payment = row?.transactions.find((item) => item.id === paymentId) ?? row?.transactions[0];
+
+  const openInvoices = ledger.filter((item) => item.balance > BigInt(0));
+  const totalExpected = ledger.reduce((sum, item) => sum + BigInt(item.expected), BigInt(0));
+  const totalReceived = ledger.reduce((sum, item) => sum + item.received, BigInt(0));
+  const totalOutstanding = openInvoices.reduce((sum, item) => sum + item.balance, BigInt(0));
+  const collectionPct =
+    totalExpected > BigInt(0)
+      ? Math.min(100, Math.round((Number(totalReceived) / Number(totalExpected)) * 100))
+      : 0;
+  const pendingWhtCount = ledger.filter((item) => BigInt(item.withholding) > BigInt(0) && !item.certificateDate).length;
+
+  const recentPayments = ledger
+    .flatMap((inv) =>
+      inv.transactions.map((tx) => ({
+        ...tx,
+        invoiceRef: inv.reference,
+        developerName: inv.developerName,
+      }))
+    )
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 4);
-
-  const suggestedInvoice = active === "collections"
-    ? collectionView === "payment"
-      ? openInvoices[0]
-      : ledger.find((item) => item.transactions.length > 0)
-    : pendingCertificates[0];
-  const row = ledger.find((item) => item.reference === reference) ?? suggestedInvoice ?? ledger[0];
-  const payment = row?.transactions.find((item) => item.id === paymentId) ?? row?.transactions[0];
 
   function navigate(tab: Tab) {
     setMessage("");
     setActive(tab);
-    window.scrollTo(0, 0);
-    if (active === "invoice" && tab !== "invoice" && !loading) {
-      void refreshAll(tab === "withholding");
-    }
   }
 
-  function jumpToPayment(invoiceRef = "") {
+  function jumpToPayment(invoiceRef: string) {
     selectReference(invoiceRef.toUpperCase());
     setPaymentId("");
     setEmail("");
@@ -283,7 +323,7 @@ export function FinanceWorkspace({
         if (canSync && (row.fromMaster || bookRows.some((r) => r.number.toUpperCase() === row.reference))) {
           await postConfirmedPayment(item, row.reference, row.customer);
         } else {
-          setMessage("Payment saved on this browser.");
+          setMessage("Payment saved and updated across Ledger, Overview, and Tax Summary.");
         }
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Could not record this payment.");
@@ -296,35 +336,26 @@ export function FinanceWorkspace({
   }
 
   async function postConfirmedPayment(item: BankPayment, invoiceRef: string, customer?: string) {
-    try {
-      const result = await syncReceipt({
-        requestId: item.id,
-        invoiceNo: invoiceRef,
-        customer,
-        date: item.date,
-        amount: Number(BigInt(item.amount)) / 100,
-        charges: 0,
-      });
-      if (result.received) setMessage(result.backedUp ? "Payment recorded and backed up to Sales Master." : "Payment recorded. " + (result.backupWarning || ""));
-      if (!result.received) throw new Error(result.error || "The sync could not be confirmed.");
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "";
-      setMessage("Payment saved on this browser. Use Sync to invoice book to retry. " + reason);
-      return;
-    }
-
-
-    if (bookRows.some((book) => book.number.toUpperCase() === invoiceRef)) {
-      try {
-        const books = await bookOverview();
-        if (books.storage) setStorageInfo(books.storage);
-      } catch {
-        // The payment is confirmed even if the quota refresh is unavailable.
-      }
-    } else {
+    const result = await syncReceipt({
+      requestId: item.id,
+      invoiceNo: invoiceRef,
+      date: item.date,
+      amount: Number(BigInt(item.amount)) / 100,
+      charges: 0,
+      customer,
+    });
+    if (result.received) {
+      const backupText = result.backedUp
+        ? " Auto-backed up to Sales Master."
+        : result.backupWarning
+        ? " (Sales Master backup: " + result.backupWarning + ")"
+        : "";
+      setMessage("Payment recorded and synced across Ledger, Overview, and Receipts." + backupText);
       const refreshed = await getSalesMasterLedger();
       if (refreshed.ledger) setMaster(refreshed.ledger);
       setMasterMessage(refreshed.error ?? "");
+    } else {
+      setMessage("Payment saved on this browser. Retry recording the payment. " + (result.error || ""));
     }
   }
 
@@ -356,7 +387,7 @@ export function FinanceWorkspace({
             <img src="/settle-icon.webp" alt="" width="36" height="36" />
             <div>
               <h1>Subata Settle</h1>
-              <p className={styles.brandSub}>Subata Holdings Co., Ltd. · Commission &amp; Invoicing</p>
+              <p className={styles.brandSub}>Subata Holdings Co., Ltd. · Commission, Invoicing &amp; Finance Control</p>
             </div>
           </div>
           <div className={styles.brandActions}>
@@ -388,20 +419,20 @@ export function FinanceWorkspace({
               onClick={() => navigate(id)}
             >
               {label}
-              {id === "expenses" && <span className={styles.soonBadge}>Soon</span>}
+              
             </button>
           ))}
         </div>
       </nav>
 
       <div className={styles.appShell}>
-        <div className={styles.appContent}>
+        <div className={styles.mainColumn}>
           {active === "overview" && (
             <section className={styles.financePanel}>
               <div className={styles.overviewHero}>
                 <div>
                   <h2>Subata Settle Command Center</h2>
-                  <p>Track open developer commissions, issue tax invoices, and log bank receipts in one place.</p>
+                  <p>Track developer commissions, issue tax invoices, log bank collections, and review your full ledger.</p>
                 </div>
                 <div className={styles.quickActions}>
                   <button type="button" className={styles.primaryBtn} onClick={() => navigate("input")}>
@@ -412,50 +443,48 @@ export function FinanceWorkspace({
                   </button>
                   <button
                     type="button"
-                    onClick={() => jumpToPayment()}
+                    onClick={() => {
+                      setCollectionView("payment");
+                      navigate("collections");
+                    }}
                   >
-                    Record Bank Payment
+                    Record Collection
                   </button>
                 </div>
               </div>
 
               <div className={styles.kpiGrid}>
                 <div className={styles.kpiCard}>
-                  <span>Awaiting payment</span>
-                  <strong>{money(outstanding)}</strong>
+                  <span>Total billed (THB)</span>
+                  <strong>{money(totalExpected)}</strong>
+                  <small>
+                    {ledger.length} tracked invoice{ledger.length === 1 ? "" : "s"}
+                  </small>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>Collected to date</span>
+                  <strong>{money(totalReceived)}</strong>
+                  <small>{collectionPct}% collection rate</small>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>Outstanding balance</span>
+                  <strong>{money(totalOutstanding)}</strong>
                   <small>
                     {openInvoices.length} open invoice{openInvoices.length === 1 ? "" : "s"}
                   </small>
                 </div>
                 <div className={styles.kpiCard}>
-                  <span>Collected to date</span>
-                  <strong>{money(received)}</strong>
-                  <small>Across {ledger.length} tracked invoice{ledger.length === 1 ? "" : "s"}</small>
-                </div>
-                <div className={styles.kpiCard}>
-                  <span>Pending WHT certificates</span>
-                  <strong>{pendingCertificates.length}</strong>
+                  <span>Pending WHT certs</span>
+                  <strong>{pendingWhtCount}</strong>
                   <small>Section 50 Bis to collect</small>
-                </div>
-                <div className={styles.kpiCard}>
-                  <span>Invoice book storage</span>
-                  <strong>{storageInfo ? storageInfo.percentUsed + "%" : loading ? "…" : "Unavailable"}</strong>
-                  <small>
-                    {storageInfo
-                      ? `${Math.round(storageInfo.usedBytes / 1024)} KB of ${Math.round(storageInfo.limitBytes / 1024)} KB used`
-                      : "Apps Script register"}
-                  </small>
                 </div>
               </div>
 
               <div className={styles.overviewSection}>
                 <div className={styles.sectionHeader}>
                   <h3>Open Invoices Awaiting Payment</h3>
-                  <button
-                    type="button"
-                    onClick={() => navigate("ledger")}
-                  >
-                    View full ledger
+                  <button type="button" onClick={() => navigate("ledger")}>
+                    Open full ledger
                   </button>
                 </div>
                 {loading && !loadedOnce ? (
@@ -470,6 +499,7 @@ export function FinanceWorkspace({
                           <th>Invoice</th>
                           <th>Developer / Customer</th>
                           <th>Date</th>
+                          <th>Expected</th>
                           <th>Balance due</th>
                           <th>Action</th>
                         </tr>
@@ -482,8 +512,13 @@ export function FinanceWorkspace({
                             </td>
                             <td>{item.developerName}</td>
                             <td>{formatInvoiceDate(item.date) || item.date}</td>
+                            <td>{money(BigInt(item.expected))}</td>
                             <td>
-                              <span className={`${styles.badge} ${item.received > BigInt(0) ? styles.badgePartial : styles.badgeUnpaid}`}>
+                              <span
+                                className={`${styles.badge} ${
+                                  item.received > BigInt(0) ? styles.badgePartial : styles.badgeUnpaid
+                                }`}
+                              >
                                 {money(item.balance)}
                               </span>
                             </td>
@@ -503,14 +538,33 @@ export function FinanceWorkspace({
                   </div>
                 )}
               </div>
+
               <div className={styles.overviewSection}>
-                <div className={styles.sectionHeader}><h3>Next-Phase Finance Capabilities</h3></div>
+                <div className={styles.sectionHeader}>
+                  <h3>Next-Phase Finance Capabilities</h3>
+                  <span className={styles.phaseBadge}>Modular roadmap</span>
+                </div>
                 <div className={styles.roadmapGrid}>
-                  {roadmap.map(([title, description]) => (
-                    <article className={styles.kpiCard} key={title}>
-                      <h4>{title}</h4>
-                      <small>{description}</small>
-                    </article>
+                  {phase2Modules.map((mod) => (
+                    <div key={mod.id} className={styles.roadmapCard}>
+                      <div className={styles.roadmapTop}>
+                        <strong>{mod.title}</strong>
+                        <span className={styles.phaseBadge}>{mod.tag}</span>
+                      </div>
+                      <p>{mod.desc}</p>
+                      <button
+                        type="button"
+                        className={styles.inlineActionBtn}
+                        onClick={() => {
+                          if (mod.id === "expenses") navigate("expenses");
+                          else if (mod.id === "pipeline") navigate("input");
+                          else if (mod.id === "payouts") navigate("ledger");
+                          else navigate("withholding");
+                        }}
+                      >
+                        {mod.actionLabel}
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -539,106 +593,54 @@ export function FinanceWorkspace({
             />
           </div>
 
-          {!["overview", "input", "invoice"].includes(active) && (
+          {active === "collections" && (
             <section className={styles.financePanel}>
-              {active === "collections" && (
-                <div className={styles.subTabs} role="group" aria-label="Collections views">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    aria-pressed={collectionView === "payment"}
-                    onClick={() => setCollectionView("payment")}
-                  >
-                    Record Bank Payment
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    aria-pressed={collectionView === "receipt"}
-                    onClick={() => setCollectionView("receipt")}
-                  >
-                    Payment Receipts
-                  </button>
-                </div>
-              )}
-
-              {active === "ledger" && (
-                <LedgerReport
-                  rows={ledger}
-                  loading={loading}
-                  warning={
-                    masterMessage && masterMessage !== "The sales master connection is pending."
-                      ? masterMessage
-                      : !canSync
-                      ? "Sales Master is offline. This report uses available invoice records."
-                      : ""
-                  }
-                  onRecordPayment={jumpToPayment}
-                />
-              )}
+              <div className={styles.subTabs} role="tablist" aria-label="Collections views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={collectionView === "payment"}
+                  onClick={() => setCollectionView("payment")}
+                >
+                  Record Bank Payment
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={collectionView === "receipt"}
+                  onClick={() => setCollectionView("receipt")}
+                >
+                  Payment Receipts
+                </button>
+              </div>
 
               <div className={styles.financeControls}>
                 {loading && <p role="status">Syncing records…</p>}
                 {message && <p role="status">{message}</p>}
-                {active === "collections" && (
-                  <p className={styles.privacyNote}>Bank records and screenshots are encrypted on this browser.</p>
-                )}
+                <p className={styles.privacyNote}>
+                  Payments logged here automatically update your Ledger, Overview totals, and Receipts. Bank screenshots stay encrypted on this browser.
+                </p>
 
-                {active === "ledger" && (
-                  <details>
-                    <summary>Add an existing historical invoice manually</summary>
-                    <form onSubmit={registerInvoice} className={styles.financeForm}>
-                      <label>
-                        Invoice reference
-                        <input name="reference" maxLength={100} required />
-                      </label>
-                      <label>
-                        Customer
-                        <input name="customer" maxLength={160} required />
-                      </label>
-                      <label>
-                        Invoice date
-                        <input type="date" name="date" defaultValue={today} required />
-                      </label>
-                      <label>
-                        Expected bank amount (THB)
-                        <input name="expected" inputMode="decimal" required />
-                      </label>
-                      <label>
-                        Withholding amount (THB)
-                        <input name="withholding" inputMode="decimal" placeholder="0" />
-                      </label>
-                      <label>
-                        Developer email
-                        <input name="email" type="email" />
-                      </label>
-                      <button type="submit" disabled={loading || saving}>
-                        Add to ledger
-                      </button>
-                    </form>
-                  </details>
-                )}
-
-                {active === "collections" && collectionView === "payment" && (
+                {collectionView === "payment" && (
                   <>
-                    <h2>Record Bank Payment</h2>
-                    <p>Select an open invoice below to log the actual THB received in your bank account.</p>
+                    <h2>Record Bank Collection</h2>
+                    <p>Select an invoice below to log the exact THB credited to your bank account.</p>
                     {invoicePicker}
                     {row ? (
                       <>
                         {row.unposted > BigInt(0) && <p>Local bank credits awaiting posting: {money(row.unposted)}.</p>}
                         <div className={styles.financeMetrics}>
-                          <div>
-                            Expected<strong>{money(BigInt(row.expected))}</strong>
+                          <div className={styles.metricHighlight}>
+                            Expected (THB)<strong>{money(BigInt(row.expected))}</strong>
                           </div>
                           <div>
-                            Received<strong>{money(row.received)}</strong>
+                            Received (THB)<strong>{money(row.received)}</strong>
                           </div>
                           <div>
-                            {row.balance === BigInt(0) ? "Status" : row.balance > BigInt(0) ? "Remaining due" : "Overpayment"}
+                            {row.balance === BigInt(0) ? "Status" : row.balance > BigInt(0) ? "Balance due" : "Overpayment"}
                             <strong>
                               {row.balance === BigInt(0)
-                                ? "Matched"
+                                ? "Paid in full"
                                 : money(row.balance > BigInt(0) ? row.balance : -row.balance)}
                             </strong>
                           </div>
@@ -651,7 +653,7 @@ export function FinanceWorkspace({
                           <label>
                             Confirmed amount credited (THB)
                             <input
-                              key={`${row.reference}-${row.balance}`}
+                              key={row.reference + "-amt"}
                               name="amount"
                               inputMode="decimal"
                               defaultValue={row.balance > BigInt(0) ? (Number(row.balance) / 100).toFixed(2) : ""}
@@ -671,33 +673,48 @@ export function FinanceWorkspace({
                           </button>
                         </form>
                         {row.transactions.length > 0 && (
-                          <button type="button" disabled={saving} onClick={() => setCollectionView("receipt")}>
-                            View payment receipts
-                          </button>
+                          <div className={styles.overviewSection}>
+                            <h3>Recorded Payments for {row.reference}</h3>
+                            {row.transactions.map((item) => (
+                              <details key={item.id}>
+                                <summary>
+                                  {formatInvoiceDate(item.date)} · {money(BigInt(item.amount))} · {item.bankReference}
+                                </summary>
+                                {item.evidence && (
+                                  <img
+                                    src={item.evidence}
+                                    alt="Saved bank transaction screenshot"
+                                    className={styles.bankEvidence}
+                                  />
+                                )}
+                                <div className={styles.actions} style={{ marginTop: "0.5rem" }}>
+                                  {canSync && (
+                                    <button type="button" disabled={saving} onClick={() => postPayment(item, row)}>
+                                      Sync to invoice book
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPaymentId(item.id);
+                                      setCollectionView("receipt");
+                                    }}
+                                  >
+                                    View / print receipt
+                                  </button>
+                                </div>
+                              </details>
+                            ))}
+                          </div>
                         )}
-                        {row.transactions.map((item) => (
-                          <details key={item.id}>
-                            <summary>
-                              {formatInvoiceDate(item.date)} · {money(BigInt(item.amount))} · {item.bankReference}
-                            </summary>
-                            {item.evidence && (
-                              <img src={item.evidence} alt="Saved bank transaction screenshot" className={styles.bankEvidence} />
-                            )}
-                            {canSync && (
-                              <button type="button" disabled={saving} onClick={() => postPayment(item, row)}>
-                                Sync to invoice book
-                              </button>
-                            )}
-                          </details>
-                        ))}
                       </>
                     ) : (
-                      <p>No invoices found yet. Issue an invoice first or add an existing invoice under Ledger.</p>
+                      <p>No invoices found yet. Issue an invoice first or add a historical invoice on the Ledger tab.</p>
                     )}
                   </>
                 )}
 
-                {active === "collections" && collectionView === "receipt" && (
+                {collectionView === "receipt" && (
                   <>
                     <h2>Payment Receipts</h2>
                     {invoicePicker}
@@ -745,188 +762,533 @@ export function FinanceWorkspace({
                     )}
                   </>
                 )}
-
-                {active === "withholding" && (
-                  <>
-                    {!loading && (
-                      <InvoiceTaxes
-                        history={history}
-                        rows={bookRows}
-                        legacy={taxData}
-                        master={master}
-                        dates={paidDates}
-                        today={today}
-                      />
-                    )}
-                    <h3>Withholding certificates (Section 50 Bis)</h3>
-                    {invoicePicker}
-                    {row && BigInt(row.withholding) > BigInt(0) ? (
-                      <>
-                        <p>
-                          Withholding on invoice {row.reference}: {money(BigInt(row.withholding))}.{" "}
-                          {row.certificateDate
-                            ? "Certificate received " + formatInvoiceDate(row.certificateDate)
-                            : "Certificate pending."}
-                        </p>
-                        <p>
-                          Bank received {money(row.received)} · Balance due {money(row.balance > 0 ? row.balance : BigInt(0))}
-                        </p>
-                        <label>
-                          Developer email
-                          <input type="email" value={email || row.email} onChange={(event) => setEmail(event.target.value)} />
-                        </label>
-                        <div className={styles.actions}>
-                          <a
-                            href={draftEmail(
-                              email || row.email,
-                              "Withholding tax certificate request | " + row.reference,
-                              "Dear Accounts Team,\n\nCould you please send the withholding tax certificate (Section 50 Bis) for invoice " +
-                                row.reference +
-                                "? The withholding shown on the invoice is " +
-                                money(BigInt(row.withholding)) +
-                                ". If the final amount withheld differs, please confirm it when you send the certificate.\n\nThank you,\nSubata Holdings Co., Ltd."
-                            )}
-                          >
-                            Open certificate chaser draft
-                          </a>
-                          {!row.certificateDate && (
-                            <button
-                              type="button"
-                              disabled={loading || saving}
-                              onClick={() =>
-                                persist(
-                                  {
-                                    kind: "certificate",
-                                    id: "certificate:" + row.reference,
-                                    reference: row.reference,
-                                    date: today,
-                                  },
-                                  "Certificate marked received."
-                                )
-                              }
-                            >
-                              Mark certificate received
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <p>Choose an invoice with withholding recorded.</p>
-                    )}
-                  </>
-                )}
-
-                {active === "expenses" && (
-                  <>
-                    <h2>Subata Realty Expenses</h2>
-                    <div className={styles.kpiGrid}>
-                      <div className={styles.kpiCard}>
-                        <span>Collected revenue (THB)</span>
-                        <strong>{money(received)}</strong>
-                      </div>
-                      <div className={styles.kpiCard}>
-                        <span>Business expenses (THB / INR / USD)</span>
-                        <strong>Phase 2</strong>
-                      </div>
-                      <div className={styles.kpiCard}>
-                        <span>Operating profit</span>
-                        <strong>Phase 2</strong>
-                      </div>
-                    </div>
-                    <h3>Planned expense categories</h3>
-                    <ul className={styles.expenseCategories}>
-                      {expenseCategories.map((category) => <li key={category}>{category}</li>)}
-                    </ul>
-                    <a href={financeSheet} target="_blank" rel="noreferrer" className={styles.primaryBtn}>
-                      Open Finance Master Ledger Sheet
-                    </a>
-                  </>
-                )}
-
               </div>
-              {active === "collections" && collectionView === "receipt" && row && payment && (
-                <PaymentReceipt row={row} payment={payment} />
-              )}
+              {collectionView === "receipt" && row && payment && <PaymentReceipt row={row} payment={payment} />}
             </section>
           )}
+
+          {active === "ledger" && (
+            <section className={styles.financePanel}>
+              <LedgerReport
+                rows={ledger}
+                loading={loading}
+                warning={
+                  masterMessage && masterMessage !== "The sales master connection is pending."
+                    ? masterMessage
+                    : !canSync
+                    ? "Sales Master is offline. This report uses available invoice records."
+                    : ""
+                }
+                onRecordPayment={jumpToPayment}
+              />
+              <div className={styles.financeControls}>
+                {message && <p role="status">{message}</p>}
+                <details>
+                  <summary>Add an existing historical invoice manually</summary>
+                  <form onSubmit={registerInvoice} className={styles.financeForm}>
+                    <label>
+                      Invoice reference
+                      <input name="reference" maxLength={100} required />
+                    </label>
+                    <label>
+                      Customer
+                      <input name="customer" maxLength={160} required />
+                    </label>
+                    <label>
+                      Invoice date
+                      <input type="date" name="date" defaultValue={today} required />
+                    </label>
+                    <label>
+                      Expected bank amount (THB)
+                      <input name="expected" inputMode="decimal" required />
+                    </label>
+                    <label>
+                      Withholding amount (THB)
+                      <input name="withholding" inputMode="decimal" placeholder="0" />
+                    </label>
+                    <label>
+                      Developer email
+                      <input name="email" type="email" />
+                    </label>
+                    <button type="submit" disabled={loading || saving}>
+                      Add to ledger
+                    </button>
+                  </form>
+                </details>
+              </div>
+            </section>
+          )}
+
+          {active === "expenses" && (
+            <section className={styles.financePanel}>
+              <div className={styles.overviewHero}>
+                <div>
+                  <h2>Expenses &amp; Operating Profit</h2>
+                  <p>
+                    Log expenses directly to <strong>12 Amit Entry</strong>, <strong>13 Aneesh Entry</strong>, or{" "}
+                    <strong>14 Alaknanda Entry</strong> in your Finance Master Ledger. Currencies stay separate.
+                  </p>
+                </div>
+                <div className={styles.actions}>
+                  <button type="button" onClick={() => getExpenseMeta().then(setExpenseMeta)}>
+                    Refresh expenses
+                  </button>
+                  <a href={financeMasterSheet} target="_blank" rel="noreferrer">
+                    Open Finance Sheet ↗
+                  </a>
+                </div>
+              </div>
+
+              <div className={styles.kpiGrid}>
+                <div className={styles.kpiCard}>
+                  <span>Collected revenue (THB)</span>
+                  <strong>{money(totalReceived)}</strong>
+                  <small>From Settle Collections</small>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>THB expenses</span>
+                  <strong>
+                    ฿{(expenseMeta?.totals.THB || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </strong>
+                  <small>Amit · Aneesh · Alaknanda</small>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>INR expenses</span>
+                  <strong>
+                    ₹{(expenseMeta?.totals.INR || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </strong>
+                  <small>Kept separate from THB</small>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>USD expenses</span>
+                  <strong>
+                    ${(expenseMeta?.totals.USD || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </strong>
+                  <small>Kept separate from THB &amp; INR</small>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>THB operating position</span>
+                  <strong>
+                    {money(totalReceived - BigInt(Math.round((expenseMeta?.totals.THB || 0) * 100)))}
+                  </strong>
+                  <small>Collected THB − Reported THB expenses</small>
+                </div>
+              </div>
+
+              {expenseMeta && !expenseMeta.configured && (
+                <p className={styles.accessError} role="alert" style={{ marginBottom: "0.75rem" }}>
+                  {expenseMeta.error}
+                </p>
+              )}
+
+              <div className={styles.overviewSection}>
+                <h3>1-Tap Mobile Entry Links (Share With Team)</h3>
+                <div className={styles.roadmapGrid}>
+                  <div className={styles.roadmapCard}>
+                    <strong>Amit Mobile Entry</strong>
+                    <p>Pre-selected for Amit (Thailand / THB).</p>
+                    <a href="/expense/amit" target="_blank" rel="noreferrer">Open /expense/amit ↗</a>
+                  </div>
+                  <div className={styles.roadmapCard}>
+                    <strong>Aneesh Mobile Entry</strong>
+                    <p>Mobile-only form locked to Aneesh (India / INR or THB).</p>
+                    <a href="/expense/aneesh" target="_blank" rel="noreferrer">Open /expense/aneesh ↗</a>
+                  </div>
+                  <div className={styles.roadmapCard}>
+                    <strong>Alaknanda Mobile Entry</strong>
+                    <p>Mobile-only form locked to Alaknanda (Thailand / THB).</p>
+                    <a href="/expense/alaknanda" target="_blank" rel="noreferrer">Open /expense/alaknanda ↗</a>
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles.overviewSection}>
+                <h3>Log New Expense</h3>
+                <form
+                  className={styles.financeForm}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const form = e.currentTarget;
+                    const fd = new FormData(form);
+                    const amount = Number(fd.get("amount"));
+                    const purpose = String(fd.get("purpose") || "").trim();
+                    if (!Number.isFinite(amount) || amount <= 0 || !purpose) {
+                      setExpStatus("Enter a valid positive amount and purpose.");
+                      return;
+                    }
+                    setExpStatus("Saving to " + expPayer + " Entry…");
+                    startSaving(async () => {
+                      const res = await submitExpense({
+                        payer: expPayer,
+                        date: String(fd.get("date") || today),
+                        country: expCountry,
+                        currency: expCurrency,
+                        amount,
+                        vendor: String(fd.get("vendor") || ""),
+                        category: String(fd.get("category") || "Office & Admin"),
+                        purpose,
+                        paymentMethod: String(fd.get("paymentMethod") || ""),
+                        businessStatus: String(fd.get("businessStatus") || "Business"),
+                        paymentStatus: String(fd.get("paymentStatus") || "Paid"),
+                        notes: String(fd.get("notes") || ""),
+                      });
+                      if (res.error) {
+                        setExpStatus("Error: " + res.error);
+                        return;
+                      }
+                      form.reset();
+                      setExpStatus("Saved to " + expPayer + " Entry (Row " + res.rowNumber + ").");
+                      const fresh = await getExpenseMeta();
+                      setExpenseMeta(fresh);
+                    });
+                  }}
+                >
+                  <label>
+                    Payer
+                    <select
+                      value={expPayer}
+                      onChange={(e) => {
+                        const p = e.target.value as ExpensePayer;
+                        setExpPayer(p);
+                        if (p === "Aneesh") {
+                          setExpCurrency("INR");
+                          setExpCountry("India");
+                        } else {
+                          setExpCurrency("THB");
+                          setExpCountry("Thailand");
+                        }
+                      }}
+                    >
+                      <option value="Amit">Amit (12 Amit Entry)</option>
+                      <option value="Aneesh">Aneesh (13 Aneesh Entry)</option>
+                      <option value="Alaknanda">Alaknanda (14 Alaknanda Entry)</option>
+                    </select>
+                  </label>
+                  <label>
+                    Date
+                    <input type="date" name="date" defaultValue={today} max={today} required />
+                  </label>
+                  <label>
+                    Currency
+                    <select value={expCurrency} onChange={(e) => setExpCurrency(e.target.value)}>
+                      {(expenseMeta?.lists.currencies || ["THB", "INR", "USD"]).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Amount
+                    <input type="number" step="0.01" min="0.01" name="amount" inputMode="decimal" required />
+                  </label>
+                  <label>
+                    Country
+                    <select value={expCountry} onChange={(e) => setExpCountry(e.target.value)}>
+                      {(expenseMeta?.lists.countries || ["Thailand", "India", "Other"]).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Category
+                    <select name="category" defaultValue={expenseMeta?.lists.categories[0] || "Marketing"}>
+                      {(expenseMeta?.lists.categories || ["Marketing", "Travel & Site Visits", "Software & Technology", "Office & Admin"]).map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Vendor / Payee
+                    <input name="vendor" placeholder="Vendor name" />
+                  </label>
+                  <label>
+                    Purpose *
+                    <input name="purpose" placeholder="What was this for?" required />
+                  </label>
+                  <label>
+                    Payment Method
+                    <input name="paymentMethod" placeholder="Card / Bank / Cash" />
+                  </label>
+                  <label>
+                    Business Status
+                    <select name="businessStatus" defaultValue="Business">
+                      {(expenseMeta?.lists.businessStatuses || ["Business", "Needs Review", "Personal"]).map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Payment Status
+                    <select name="paymentStatus" defaultValue="Paid">
+                      {(expenseMeta?.lists.paymentStatuses || ["Paid", "Unpaid", "Pending"]).map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Notes
+                    <input name="notes" placeholder="Optional notes" />
+                  </label>
+                  <button type="submit" className={styles.primaryBtn} disabled={saving}>
+                    {saving ? "Saving…" : "Submit Expense"}
+                  </button>
+                </form>
+                {expStatus && <p role="status" style={{ fontWeight: 600 }}>{expStatus}</p>}
+              </div>
+
+              <div className={styles.overviewSection}>
+                <h3>Recent Entries Across Team ({expenseMeta?.recent.length || 0})</h3>
+                {!expenseMeta?.recent.length ? (
+                  <p className={styles.railMuted}>No live entries loaded yet.</p>
+                ) : (
+                  <div className={styles.tableWrap}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Payer</th>
+                          <th>Category</th>
+                          <th>Purpose / Vendor</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {expenseMeta.recent.map((item) => (
+                          <tr key={item.payer + "-" + item.rowNumber}>
+                            <td>{item.date || "—"}</td>
+                            <td><strong>{item.payer}</strong></td>
+                            <td>{item.category}</td>
+                            <td>
+                              {item.purpose}
+                              {item.vendor && <><br /><small>{item.vendor}</small></>}
+                              {item.evidenceUrl && (
+                                <>
+                                  <br />
+                                  <a href={item.evidenceUrl} target="_blank" rel="noreferrer" style={{ fontSize: "0.78rem" }}>
+                                    Receipt ↗
+                                  </a>
+                                </>
+                              )}
+                            </td>
+                            <td>
+                              <strong>
+                                {item.currency} {item.amount.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </strong>
+                            </td>
+                            <td>
+                              <span className={`${styles.badge} ${item.postingStatus === "Posted" ? styles.badgePaid : styles.badgePartial}`}>
+                                {item.postingStatus || "Pending"}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {active === "withholding" && (
+            <section className={styles.financePanel}>
+              <div className={styles.financeControls}>
+                {loading && <p role="status">Syncing tax records…</p>}
+                {message && <p role="status">{message}</p>}
+                {!loading && (
+                  <InvoiceTaxes
+                    history={history}
+                    rows={bookRows}
+                    legacy={taxData}
+                    master={master}
+                    dates={paidDates}
+                    today={today}
+                  />
+                )}
+                <h3>Withholding certificates (Section 50 Bis)</h3>
+                {invoicePicker}
+                {row && BigInt(row.withholding) > BigInt(0) ? (
+                  <>
+                    <p>
+                      Withholding on invoice {row.reference}: {money(BigInt(row.withholding))}.{" "}
+                      {row.certificateDate
+                        ? "Certificate received " + formatInvoiceDate(row.certificateDate)
+                        : "Certificate pending."}
+                    </p>
+                    <label>
+                      Developer email
+                      <input type="email" value={email || row.email} onChange={(event) => setEmail(event.target.value)} />
+                    </label>
+                    <div className={styles.actions}>
+                      <a
+                        href={draftEmail(
+                          email || row.email,
+                          "Withholding tax certificate request | " + row.reference,
+                          "Dear Accounts Team,\n\nCould you please send the withholding tax certificate (Section 50 Bis) for invoice " +
+                            row.reference +
+                            "? The withholding shown on the invoice is " +
+                            money(BigInt(row.withholding)) +
+                            ". If the final amount withheld differs, please confirm it when you send the certificate.\n\nThank you,\nSubata Holdings Co., Ltd."
+                        )}
+                      >
+                        Open certificate chaser draft
+                      </a>
+                      {!row.certificateDate && (
+                        <button
+                          type="button"
+                          disabled={loading || saving}
+                          onClick={() =>
+                            persist(
+                              {
+                                kind: "certificate",
+                                id: "certificate:" + row.reference,
+                                reference: row.reference,
+                                date: today,
+                              },
+                              "Certificate marked received."
+                            )
+                          }
+                        >
+                          Mark certificate received
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p>Choose an invoice with withholding recorded.</p>
+                )}
+              </div>
+            </section>
+          )}
+
+
         </div>
 
-        <aside className={`${styles.insightsRail} ${styles.noPrint}`} aria-label="Executive Insights">
-          <section className={styles.insightCard}>
-            <h2>Financial Position (THB)</h2>
-            <dl className={styles.insightValues}>
-              <div><dt>Total billed (expected)</dt><dd>{money(billed)}</dd></div>
-              <div><dt>Collected</dt><dd>{money(received)}</dd></div>
-              <div><dt>Balance due</dt><dd>{money(outstanding)}</dd></div>
+        <aside className={styles.insightsRail} aria-label="Financial summary panel">
+          <section className={styles.railCard}>
+            <div className={styles.railHeader}>
+              <h3>Financial Position</h3>
+              <span className={styles.railPill}>THB</span>
+            </div>
+            <dl className={styles.railStats}>
+              <div>
+                <dt>Total billed</dt>
+                <dd>{money(totalExpected)}</dd>
+              </div>
+              <div>
+                <dt>Collected</dt>
+                <dd className={styles.textSuccess}>{money(totalReceived)}</dd>
+              </div>
+              <div>
+                <dt>Balance due</dt>
+                <dd className={totalOutstanding > BigInt(0) ? styles.textWarning : ""}>{money(totalOutstanding)}</dd>
+              </div>
             </dl>
-            <div className={styles.insightProgress}>
-              <div><span>Collection rate</span><strong>{rate.toFixed(1)}%</strong></div>
-              <progress aria-label="Collection rate" max={100} value={Math.min(100, rate)} />
+            <div className={styles.progressWrap}>
+              <div className={styles.progressLabel}>
+                <span>Collection rate</span>
+                <strong>{collectionPct}%</strong>
+              </div>
+              <div className={styles.progressTrack}>
+                <div className={styles.progressFill} style={{ width: `${collectionPct}%` }} />
+              </div>
             </div>
           </section>
-          <section className={styles.insightCard}>
-            <h2>Action Radar</h2>
-            <div className={styles.insightActions}>
-              <button type="button" disabled={saving} onClick={() => jumpToPayment()}>
-                <span>Open invoices</span><strong>{openInvoices.length}</strong>
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => {
-                  selectReference(pendingCertificates[0]?.reference ?? "");
-                  setEmail("");
-                  navigate("withholding");
-                }}
-              >
-                <span>Pending WHT certificates</span><strong>{pendingCertificates.length}</strong>
-              </button>
-              <button type="button" disabled={saving} onClick={() => navigate("expenses")}>
-                <span>Business expenses</span><strong>Phase 2</strong>
-              </button>
-              <button type="button" disabled={saving} onClick={() => setAdminOpen(true)}>
-                <span>Invoice Books storage</span>
-                <strong>{storageInfo ? storageInfo.percentUsed + "%" : loading ? "…" : "Unavailable"}</strong>
-              </button>
-            </div>
+
+          <section className={styles.railCard}>
+            <h3>Action Radar</h3>
+            <ul className={styles.radarList}>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCollectionView("payment");
+                    navigate("collections");
+                  }}
+                >
+                  <span>Open invoices</span>
+                  <strong className={openInvoices.length > 0 ? styles.badgeUnpaid : styles.badgePaid}>
+                    {openInvoices.length}
+                  </strong>
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => navigate("withholding")}>
+                  <span>Pending WHT certs</span>
+                  <strong className={pendingWhtCount > 0 ? styles.badgePartial : styles.badgePaid}>
+                    {pendingWhtCount}
+                  </strong>
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => navigate("expenses")}>
+                  <span>Business expenses</span>
+                  <strong className={styles.badgeInfo}>Phase 2</strong>
+                </button>
+              </li>
+            </ul>
             {storageInfo && (
-              <div className={styles.insightProgress}>
-                <progress aria-label="Invoice Books storage used" max={100} value={Math.min(100, storageInfo.percentUsed)} />
-                <small>
-                  {Math.round(storageInfo.usedBytes / 1024)} KB of {Math.round(storageInfo.limitBytes / 1024)} KB used
-                </small>
+              <div className={styles.progressWrap} style={{ marginTop: "0.75rem" }}>
+                <div className={styles.progressLabel}>
+                  <span>Register storage</span>
+                  <strong>{storageInfo.percentUsed}%</strong>
+                </div>
+                <div className={styles.progressTrack}>
+                  <div
+                    className={styles.progressFill}
+                    style={{ width: `${Math.min(100, storageInfo.percentUsed)}%` }}
+                  />
+                </div>
               </div>
             )}
           </section>
-          <section className={styles.insightCard}>
-            <h2>Recent Collections</h2>
-            {recentCollections.length > 0 ? (
-              <ul className={styles.recentCollections}>
-                {recentCollections.map((item) => (
-                  <li key={item.id}>
+
+          <section className={styles.railCard}>
+            <div className={styles.railHeader}>
+              <h3>Recent Collections</h3>
+              <button
+                type="button"
+                className={styles.railLinkBtn}
+                onClick={() => {
+                  setCollectionView("payment");
+                  navigate("collections");
+                }}
+              >
+                + Log
+              </button>
+            </div>
+            {recentPayments.length === 0 ? (
+              <p className={styles.railMuted}>No bank collections recorded yet.</p>
+            ) : (
+              <ul className={styles.recentList}>
+                {recentPayments.map((tx) => (
+                  <li key={tx.id}>
                     <div>
-                      <strong>{item.reference}</strong>
-                      <small>{formatInvoiceDate(item.date) || item.date}</small>
+                      <strong>{tx.invoiceRef}</strong>
+                      <small>{formatInvoiceDate(tx.date) || tx.date}</small>
                     </div>
-                    <strong>{money(BigInt(item.amount))}</strong>
+                    <span>{money(BigInt(tx.amount))}</span>
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p>{loading ? "Loading payments…" : "No recorded bank payments."}</p>
             )}
           </section>
-          <section className={styles.insightCard}>
-            <h2>Connected Workbooks</h2>
-            <div className={styles.workbookLinks}>
-              <a href={sheet} target="_blank" rel="noreferrer">Sales Master Google Sheet</a>
-              <a href={financeSheet} target="_blank" rel="noreferrer">Finance &amp; Expenses Master Sheet</a>
+
+          <section className={styles.railCard}>
+            <h3>Connected Workbooks</h3>
+            <div className={styles.railLinks}>
+              <a href={salesMasterSheet} target="_blank" rel="noreferrer">
+                Sales Master Sheet ↗
+              </a>
+              <a href={financeMasterSheet} target="_blank" rel="noreferrer">
+                Finance &amp; Expenses Ledger ↗
+              </a>
             </div>
           </section>
         </aside>
       </div>
           {adminOpen && (
-        <div className={`${styles.drawerBackdrop} ${styles.noPrint}`} onClick={() => setAdminOpen(false)}>
+        <div className={styles.drawerBackdrop} onClick={() => setAdminOpen(false)}>
           <aside
             className={styles.drawerPanel}
             role="dialog"
@@ -973,7 +1335,7 @@ export function FinanceWorkspace({
                 <p>
                   {storageInfo
                     ? `${Math.round(storageInfo.usedBytes / 1024)} KB used of ${Math.round(storageInfo.limitBytes / 1024)} KB (${storageInfo.percentUsed}%).`
-                    : "Storage usage is unavailable."}
+                    : "Apps Script register is active."}
                 </p>
                 {storageInfo && (
                   <div className={styles.progressTrack}>
@@ -988,10 +1350,10 @@ export function FinanceWorkspace({
               <section className={styles.drawerSection}>
                 <h3>Master Google Sheets</h3>
                 <div className={styles.railLinks}>
-                  <a href={sheet} target="_blank" rel="noreferrer">
+                  <a href={salesMasterSheet} target="_blank" rel="noreferrer">
                     Open Sales Master Google Sheet ↗
                   </a>
-                  <a href={financeSheet} target="_blank" rel="noreferrer">
+                  <a href={financeMasterSheet} target="_blank" rel="noreferrer">
                     Open Finance &amp; Expenses Master Sheet ↗
                   </a>
                 </div>

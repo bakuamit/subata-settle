@@ -1,12 +1,13 @@
 .workspace {
-  max-width: 65rem;
-  margin: auto;
-  padding: 1rem;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
   color: #212421;
 }
 .editor, .invoice {
-  margin-block: 1rem;
-  padding: clamp(1rem, 4vw, 2rem);
+  margin-block: 0 1rem;
+  padding: clamp(1rem, 3vw, 1.85rem);
   border: 1px solid #d9dcd6;
   border-radius: 0.75rem;
   background: white;
@@ -234,6 +235,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   text-align: center;
 }
 
+/* Wide App Container (Uses ~85-92% of desktop viewport, up to 90rem) */
 .sessionBar {
   width: min(92vw, 90rem);
   margin: 0.85rem auto 0;
@@ -255,9 +257,12 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 }
 
 .historyPanel {
-  max-width: 63rem;
-  margin: 0.75rem auto 0;
-  padding: 0 1rem;
+  width: 100%;
+  margin: 0 0 0.85rem;
+  padding: 0.85rem 1rem;
+  background: #fff;
+  border: 1px solid #ded5c7;
+  border-radius: 0.75rem;
 }
 .historyPanel > button, .historyActions button {
   border: 1px solid #85735d;
@@ -282,7 +287,8 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 
 @media print {
   @page { size: A4 portrait; margin: 11mm 12mm; }
-  .editor, .sessionBar, .historyPanel, .workspace[hidden], .workspace[hidden] .invoice, .noPrint { display: none !important; }
+  .editor, .sessionBar, .historyPanel, .workspace[hidden], .workspace[hidden] .invoice, .noPrint, .insightsRail { display: none !important; }
+  .appShell { display: block !important; width: auto !important; margin: 0 !important; }
   .workspace, .invoice {
     margin: 0 !important;
     max-width: none;
@@ -341,7 +347,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   background: linear-gradient(135deg, #183728 0%, #214c39 100%);
   color: #fff;
   border-radius: 0.85rem;
-  padding: 1.15rem 1.35rem;
+  padding: 1.15rem 1.4rem;
   border-bottom: 3px solid #c8a96e;
   box-shadow: 0 8px 24px rgba(24, 55, 40, 0.14);
 }
@@ -362,6 +368,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   border-radius: 0.5rem;
   border: 1px solid rgba(200, 169, 110, 0.45);
 }
+.brandActions { display: flex; gap: 0.5rem; align-items: center; }
 .financeNav h1 {
   margin: 0;
   font-size: 1.35rem;
@@ -388,6 +395,9 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   flex-wrap: wrap;
 }
 .navTabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   border: 1px solid transparent;
   border-radius: 0.45rem;
   padding: 0.48rem 0.85rem;
@@ -407,11 +417,185 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   font-weight: 700;
   border-color: #c8a96e;
 }
+.tabTag {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(200, 169, 110, 0.28);
+  color: #f4e2be;
+  font-weight: 700;
+}
+.navTabs button[aria-pressed="true"] .tabTag {
+  background: #214c39;
+  color: #fff;
+}
+
+/* 2-Column Wide Workspace + Executive Insights Rail */
+.appShell {
+  width: min(92vw, 90rem);
+  margin: 0 auto 2.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+@media screen and (min-width: 72rem) {
+  .appShell {
+    grid-template-columns: minmax(0, 1fr) 21rem;
+  }
+}
+.mainColumn { min-width: 0; }
+
+.insightsRail {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+@media screen and (min-width: 72rem) {
+  .insightsRail {
+    position: sticky;
+    top: 1rem;
+  }
+}
+.railCard {
+  background: #fff;
+  border: 1px solid #ded5c7;
+  border-radius: 0.85rem;
+  padding: 1.05rem 1.15rem;
+  box-shadow: 0 2px 10px rgba(27, 59, 43, 0.04);
+}
+.railCard h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.96rem;
+  color: #183728;
+  font-weight: 700;
+}
+.railHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+.railHeader h3 { margin: 0; }
+.railPill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  background: #f4efe6;
+  color: #5e4527;
+  border: 1px solid #d9cbb3;
+}
+.railStats { display: grid; gap: 0.45rem; font-variant-numeric: tabular-nums; }
+.railStats > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid #f0ebe2;
+}
+.railStats > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.railStats dt { font-size: 0.86rem; color: #5b554b; }
+.railStats dd { font-weight: 700; font-size: 0.96rem; color: #183728; }
+.textSuccess { color: #165934 !important; }
+.textWarning { color: #8c261e !important; }
+
+.progressWrap { margin-top: 0.65rem; }
+.progressLabel {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  color: #5b554b;
+  margin-bottom: 0.3rem;
+}
+.progressTrack {
+  height: 0.45rem;
+  border-radius: 999px;
+  background: #ece5d8;
+  overflow: hidden;
+}
+.progressFill {
+  height: 100%;
+  background: linear-gradient(90deg, #214c39 0%, #3d7a5c 100%);
+  border-radius: 999px;
+}
+
+.radarList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+.radarList button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #e6dfd3;
+  border-radius: 0.5rem;
+  background: #fcfaf6;
+  color: #243028;
+  font-size: 0.88rem;
+}
+.radarList button:hover { background: #f3ede2; }
+.radarList strong {
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+}
+.railLinkBtn {
+  border: 1px solid #c9c2b5;
+  border-radius: 0.35rem;
+  padding: 0.22rem 0.55rem;
+  background: #fcfaf6;
+  color: #183728;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.railMuted { font-size: 0.85rem; color: #6a6d68; }
+.recentList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.recentList li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid #f0ebe2;
+  font-size: 0.86rem;
+}
+.recentList li:last-child { border-bottom: 0; padding-bottom: 0; }
+.recentList small { display: block; color: #6b685f; font-size: 0.76rem; }
+.recentList span { font-weight: 700; color: #165934; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.railLinks { display: grid; gap: 0.45rem; }
+.railLinks a {
+  display: block;
+  padding: 0.48rem 0.65rem;
+  border: 1px solid #ded5c7;
+  border-radius: 0.45rem;
+  text-decoration: none;
+  color: #183728;
+  font-size: 0.86rem;
+  font-weight: 600;
+  background: #fcfaf6;
+}
+.railLinks a:hover { background: #f2ebe0; }
 
 .financePanel {
-  max-width: 63rem;
+  width: 100%;
   padding: 1.35rem;
-  margin: 1rem auto;
+  margin: 0 0 1rem;
   background: #fff;
   border: 1px solid #ded5c7;
   border-radius: 0.85rem;
@@ -459,7 +643,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 .quickActions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .kpiGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: 0.85rem;
   margin-block: 1.1rem;
 }
@@ -474,7 +658,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 .kpiCard span { font-size: 0.84rem; color: #5f594e; font-weight: 600; }
 .kpiCard strong { font-size: 1.35rem; color: #183728; font-variant-numeric: tabular-nums; }
 .kpiCard small { font-size: 0.8rem; color: #6e685c; }
-.overviewSection { margin-top: 1.25rem; }
+.overviewSection { margin-top: 1.35rem; }
 .sectionHeader {
   display: flex;
   justify-content: space-between;
@@ -484,7 +668,43 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 }
 .sectionHeader h3 { margin: 0; color: #183728; }
 
-/* Collections views */
+/* Phase 2 Roadmap & Expense Category Cards */
+.phaseBadge {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: #f4efe6;
+  color: #5e4527;
+  border: 1px solid #d9cbb3;
+}
+.roadmapGrid, .expenseCategoryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.85rem;
+  margin-top: 0.65rem;
+}
+.roadmapCard {
+  padding: 1rem;
+  border-radius: 0.65rem;
+  border: 1px solid #e2dacb;
+  background: #fcfaf6;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.roadmapTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.roadmapCard strong { color: #183728; font-size: 0.96rem; }
+.roadmapCard p { font-size: 0.86rem; color: #4f554e; margin: 0; flex: 1; }
+.roadmapCard button { align-self: flex-start; margin-top: 0.25rem; }
+
+/* Sub-tabs inside Collections */
 .subTabs {
   display: flex;
   flex-wrap: wrap;
@@ -493,7 +713,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   margin-bottom: 1rem;
   border-bottom: 1px solid #e5dfd3;
 }
-.subTabs button[aria-pressed="true"] {
+.subTabs button[aria-selected="true"] {
   background: #214c39;
   color: #fff;
   border-color: #214c39;
@@ -547,46 +767,27 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   margin-block: 0.75rem;
 }
 .financeForm :is(label, button) { margin: 0; }
-.financeMetrics > div { min-width: 9.5rem; padding: 0.6rem 0.85rem; background: #f5efe4; border-radius: 0.5rem; border: 1px solid #e2dacb; }
-.financeMetrics strong { display: block; font-size: 1.2rem; color: #183728; }
+.financeMetrics > div { min-width: 10.5rem; padding: 0.65rem 0.9rem; background: #f5efe4; border-radius: 0.5rem; border: 1px solid #e2dacb; }
+.metricHighlight { background: #e8f1eb !important; border-color: #b7d2c1 !important; }
+.financeMetrics strong { display: block; font-size: 1.2rem; color: #183728; font-variant-numeric: tabular-nums; }
 .financePanel table { width: 100%; border-collapse: collapse; }
 .financePanel th, .financePanel td { border-bottom: 1px solid #e6dfd3; text-align: left; padding: 0.55rem; }
-.financePanel thead th { font-size: 0.86rem; color: #5b554b; text-transform: uppercase; letter-spacing: 0.03em; }
+.financePanel thead th { font-size: 0.84rem; color: #5b554b; text-transform: uppercase; letter-spacing: 0.03em; }
+.ledgerTotalRow th, .ledgerTotalRow td {
+  background: #f5efe4;
+  border-top: 2px solid #85735d;
+  color: #183728;
+}
 .bankEvidence { display: block; max-width: 100%; max-height: 24rem; margin: 0.55rem 0; }
 .paymentReceipt { border: 1px solid #85735d; padding: 1rem; margin-top: 1rem; }
 .paymentReceipt h2 { margin-top: 0.2rem; }
 .paymentReceipt dl > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 0.5rem; }
 .paymentReceipt dt { font-weight: 700; }
-@media screen {
-  .appShell {
-    width: min(92vw, 90rem);
-    margin: 0 auto 1.5rem;
-    display: grid;
-    gap: 1rem;
-    align-items: start;
-  }
-  .appContent { min-width: 0; }
-  .appContent .financePanel { max-width: none; margin: 0; overflow-wrap: anywhere; }
-  .appContent .workspace { max-width: none; padding: 0; }
-  .appContent .financeForm label { min-width: 0; }
-  .sectionHeader { flex-wrap: wrap; }
-}
-@media screen and (min-width: 72rem) {
-  .appShell { grid-template-columns: minmax(0, 1fr) 21rem; }
-  .insightsRail {
-    position: sticky;
-    top: 1rem;
-    max-height: calc(100dvh - 2rem);
-    overflow-y: auto;
-  }
-}
-@media screen and (max-width: 47.99rem) {
+@media screen and (max-width: 48rem) {
   .sessionBar, .financeNav, .appShell { width: calc(100% - 1.5rem); }
-  .appContent .financePanel { padding: 1rem; }
-  .paymentReceipt dl > div { grid-template-columns: minmax(0, 1fr); gap: 0.125rem; margin-bottom: 0.5rem; }
 }
 @media print {
-  .financeNav, .financeControls, .invoiceArea[hidden], .subTabs { display: none !important; }
+  .financeNav, .financeControls, .invoiceArea[hidden], .subTabs, .insightsRail { display: none !important; }
   .financePanel { padding: 0; margin: 0; border: 0; box-shadow: none; }
   .paymentReceipt { border: 0.55mm solid #85735d; padding: 7mm; margin: 0; font-size: 10pt; }
   .paymentReceipt dl > div { padding-block: 1.5mm; }
@@ -632,7 +833,8 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 .saleFeedback { color: #8b2019; font-weight: 600; scroll-margin: 8rem; }
 @media print {
   body[data-print-sale] .financeNav, body[data-print-sale] .sessionBar,
-  body[data-print-sale] .invoiceArea, body[data-print-sale] .financePanel > :not(.salePrint) { display: none !important; }
+  body[data-print-sale] .invoiceArea, body[data-print-sale] .insightsRail,
+  body[data-print-sale] .financePanel > :not(.salePrint) { display: none !important; }
   body[data-print-sale] .salePrint { display: block; font: 9pt/1.2 Arial, sans-serif; color: black; }
   body[data-print-sale] .salePrint table { table-layout: fixed; width: 100%; border-collapse: collapse; }
   body[data-print-sale] .salePrint th, body[data-print-sale] .salePrint td { padding: 1.1mm 2mm; overflow-wrap: anywhere; }
@@ -649,90 +851,6 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   .bonusNote { font-size: 8pt; }
 }
 
-.soonBadge {
-  display: inline-block;
-  margin-inline-start: 0.45rem;
-  padding: 0.12rem 0.4rem;
-  border-radius: 999px;
-  background: #eadabb;
-  color: #503d24;
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-.roadmapGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: 0.85rem;
-}
-.roadmapGrid h4 { margin: 0; color: #183728; }
-.expenseCategories { padding-inline-start: 1.25rem; }
-.expenseCategories li + li { margin-top: 0.35rem; }
-
-.insightsRail {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-  gap: 0.85rem;
-  min-width: 0;
-}
-.insightCard {
-  display: grid;
-  align-content: start;
-  gap: 0.75rem;
-  min-width: 0;
-  padding: 1rem;
-  border: 1px solid #ded5c7;
-  border-radius: 0.85rem;
-  background: #fff;
-  overflow-wrap: anywhere;
-}
-.insightCard h2 { font-size: 1rem; color: #183728; }
-.insightCard p { font-size: 0.9rem; color: #5b635d; }
-.insightValues, .insightActions, .workbookLinks { display: grid; gap: 0.4rem; }
-.insightValues > div, .insightProgress > div, .insightActions button, .recentCollections li {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-.insightValues dd, .insightProgress strong, .insightActions strong, .recentCollections strong {
-  color: #183728;
-  font-weight: 700;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.insightProgress { display: grid; gap: 0.35rem; }
-.insightProgress progress {
-  appearance: none;
-  width: 100%;
-  height: 0.5rem;
-  border: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background: #e6eae4;
-  color: #346347;
-}
-.insightProgress progress::-webkit-progress-bar { background: #e6eae4; }
-.insightProgress progress::-webkit-progress-value { background: #346347; }
-.insightProgress progress::-moz-progress-bar { background: #346347; }
-.insightActions button {
-  padding: 0.4rem 0.55rem;
-  border: 1px solid #e2dacb;
-  border-radius: 0.4rem;
-  background: #fcfaf6;
-  color: #2b332d;
-  font-size: 0.88rem;
-  text-align: left;
-}
-.insightActions button:hover:not(:disabled) { background: #f4efe6; }
-.recentCollections { margin: 0; padding: 0; list-style: none; }
-.recentCollections li + li { border-top: 1px solid #e7e1d6; margin-top: 0.4rem; padding-top: 0.4rem; }
-.recentCollections small { display: block; }
-.insightProgress small, .recentCollections small { color: #5b635d; }
-.workbookLinks a { color: #214c39; font-weight: 600; text-underline-offset: 0.15em; }
-.financeMetrics > .primaryMetric { border-color: #72927c; background: #e7efe8; }
-.ledgerTotals { background: #f5efe4; font-weight: 700; }
-
-.brandActions { display: flex; flex-wrap: wrap; gap: .5rem; }
 /* Admin & Backup Settings Drawer */
 .drawerBackdrop {
   position: fixed;
@@ -785,3 +903,41 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 .drawerSection h3 { margin: 0; font-size: 0.98rem; color: #183728; }
 .drawerSection p { margin: 0; font-size: 0.88rem; color: #4a514b; }
 .drawerStatus { margin-bottom: 0.15rem !important; }
+@media print {
+  .drawerBackdrop { display: none !important; }
+}
+
+/* Mobile Team Expense Pages (/expense/[person]) */
+.mobileExpenseWrap {
+  width: min(34rem, calc(100% - 1.25rem));
+  margin: 0.75rem auto 2.5rem;
+}
+.mobileExpenseHeader {
+  background: linear-gradient(135deg, #183728 0%, #214c39 100%);
+  color: #fff;
+  border-radius: 0.85rem;
+  padding: 1rem 1.15rem;
+  margin-bottom: 0.9rem;
+  border-bottom: 3px solid #c8a96e;
+}
+.mobileExpenseHeader h1 { margin: 0; font-size: 1.2rem; color: #fff; }
+.mobileForm { display: grid; gap: 0.55rem; margin-top: 0.85rem; }
+.currencyToggle {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+.currencyToggle button {
+  padding: 0.6rem 0.5rem;
+  font-weight: 700;
+  border-radius: 0.45rem;
+  border: 1px solid #c9c2b5;
+  background: #fcfaf6;
+  color: #183728;
+}
+.currencyToggle button[aria-pressed="true"] {
+  background: #214c39;
+  color: #fff;
+  border-color: #214c39;
+}
