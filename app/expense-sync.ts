@@ -35,6 +35,7 @@ export type ExpenseMeta = {
   };
   totals: { THB: number; INR: number; USD: number };
   byPayer: Record<string, { THB: number; INR: number; USD: number; count: number }>;
+  recentByPayer: Record<string, ExpenseEntry[]>;
   recent: ExpenseEntry[];
 };
 
@@ -115,6 +116,7 @@ export async function getExpenseMeta(): Promise<ExpenseMeta> {
       lists: defaultLists,
       totals: { THB: 0, INR: 0, USD: 0 },
       byPayer: {},
+      recentByPayer: {},
       recent: [],
     };
   }
@@ -126,6 +128,7 @@ export async function getExpenseMeta(): Promise<ExpenseMeta> {
       lists: defaultLists,
       totals: { THB: 0, INR: 0, USD: 0 },
       byPayer: {},
+      recentByPayer: {},
       recent: [],
     };
   }
@@ -136,6 +139,7 @@ export async function getExpenseMeta(): Promise<ExpenseMeta> {
       lists: defaultLists,
       totals: { THB: 0, INR: 0, USD: 0 },
       byPayer: {},
+      recentByPayer: {},
       recent: [],
     };
   }
@@ -144,6 +148,7 @@ export async function getExpenseMeta(): Promise<ExpenseMeta> {
     lists: res.lists || defaultLists,
     totals: res.totals || { THB: 0, INR: 0, USD: 0 },
     byPayer: res.byPayer || {},
+    recentByPayer: res.recentByPayer || {},
     recent: res.recent || [],
   };
 }

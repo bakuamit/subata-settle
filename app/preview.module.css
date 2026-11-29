@@ -924,7 +924,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
 .mobileForm { display: grid; gap: 0.55rem; margin-top: 0.85rem; }
 .currencyToggle {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
   gap: 0.5rem;
   margin-bottom: 0.25rem;
 }
@@ -940,4 +940,47 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   background: #214c39;
   color: #fff;
   border-color: #214c39;
+}
+.filterPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.filterPills button {
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid #c9c2b5;
+  background: #fcfaf6;
+  color: #183728;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.filterPills button[aria-pressed="true"] {
+  background: #214c39;
+  color: #fff;
+  border-color: #214c39;
+}
+.payerCard {
+  text-align: left;
+  padding: 0.95rem 1rem;
+  border-radius: 0.65rem;
+  border: 1px solid #e2dacb;
+  background: #fcfaf6;
+  display: grid;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+.payerCard:hover { background: #f3ede2; }
+.payerCardActive {
+  border-color: #214c39;
+  background: #edf4ef;
+}
+.payerCardTotals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.85rem;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #183728;
 }

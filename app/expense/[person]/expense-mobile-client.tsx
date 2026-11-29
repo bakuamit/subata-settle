@@ -6,6 +6,12 @@ import styles from "../../preview.module.css";
 
 const currencySymbol: Record<string, string> = { THB: "฿", INR: "₹", USD: "$" };
 
+const PAYER_CURRENCIES: Record<ExpensePayer, string[]> = {
+  Amit: ["THB", "USD", "INR"],
+  Alaknanda: ["THB", "USD", "INR"],
+  Aneesh: ["INR", "USD"],
+};
+
 export function ExpenseMobileClient({
   payer,
   today,
@@ -143,7 +149,10 @@ export function ExpenseMobileClient({
     );
   }
 
-  const myEntries = (meta?.recent || []).filter((r) => r.payer === payer).slice(0, 12);
+  const allowedCurrencies = PAYER_CURRENCIES[payer];
+  const myEntries =
+    meta?.recentByPayer?.[payer] ??
+    (meta?.recent || []).filter((r) => r.payer === payer).slice(0, 15);
   const myTotals = meta?.byPayer?.[payer] || { THB: 0, INR: 0, USD: 0, count: 0 };
 
   return (
@@ -160,18 +169,35 @@ export function ExpenseMobileClient({
 
       <section className={styles.financePanel}>
         <div className={styles.kpiGrid}>
-          <div className={styles.kpiCard}>
-            <span>Your THB logged</span>
-            <strong>฿{myTotals.THB.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-          </div>
-          <div className={styles.kpiCard}>
-            <span>Your INR logged</span>
-            <strong>₹{myTotals.INR.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-          </div>
-          <div className={styles.kpiCard}>
-            <span>Your USD logged</span>
-            <strong>${myTotals.USD.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-          </div>
+          {(payer !== "Aneesh" || myTotals.THB > 0) && (
+            <div className={styles.kpiCard}>
+              <span>Your THB logged</span>
+              <strong>฿{myTotals.THB.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+            </div>
+          )}
+          {payer === "Aneesh" ? (
+            <>
+              <div className={styles.kpiCard}>
+                <span>Your INR logged</span>
+                <strong>₹{myTotals.INR.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              </div>
+              <div className={styles.kpiCard}>
+                <span>Your USD logged</span>
+                <strong>${myTotals.USD.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={styles.kpiCard}>
+                <span>Your USD logged</span>
+                <strong>${myTotals.USD.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              </div>
+              <div className={styles.kpiCard}>
+                <span>Your INR logged</span>
+                <strong>₹{myTotals.INR.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              </div>
+            </>
+          )}
         </div>
 
         {meta && !meta.configured && (
@@ -182,7 +208,7 @@ export function ExpenseMobileClient({
 
         <form onSubmit={handleExpenseSubmit} className={styles.mobileForm}>
           <div className={styles.currencyToggle} role="group" aria-label="Currency">
-            {(meta?.lists.currencies || ["THB", "INR", "USD"]).map((c) => (
+            {allowedCurrencies.map((c) => (
               <button
                 key={c}
                 type="button"
@@ -287,6 +313,14 @@ export function ExpenseMobileClient({
                   <small>
                     {item.date} · {item.category}
                     {item.vendor ? " · " + item.vendor : ""}
+                    {item.evidenceUrl && (
+                      <>
+                        {" · "}
+                        <a href={item.evidenceUrl} target="_blank" rel="noreferrer">
+                          Receipt ↗
+                        </a>
+                      </>
+                    )}
                   </small>
                 </div>
                 <span>

@@ -63,12 +63,17 @@ function readMeta(ss) {
 
   const totals = { THB: 0, INR: 0, USD: 0 };
   const byPayer = {};
+  const recentByPayer = {};
   const recent = [];
 
   Object.entries(ENTRY_SHEETS).forEach(([payer, sheetName]) => {
     const sh = ss.getSheetByName(sheetName);
     byPayer[payer] = { THB: 0, INR: 0, USD: 0, count: 0 };
-    if (!sh) return;
+    const payerEntries = [];
+    if (!sh) {
+      recentByPayer[payer] = [];
+      return;
+    }
     const values = sh.getDataRange().getValues();
     for (let i = 1; i < values.length; i++) {
       const row = values[i];
@@ -92,7 +97,7 @@ function readMeta(ss) {
           ? Utilities.formatDate(dateVal, "Asia/Bangkok", "yyyy-MM-dd")
           : String(dateVal || "");
 
-      recent.push({
+      const entry = {
         rowNumber: i + 1,
         payer,
         date: dateStr,
@@ -107,8 +112,12 @@ function readMeta(ss) {
         paymentStatus: String(row[15] || ""),
         evidenceUrl: String(row[16] || ""),
         postingStatus: String(row[20] || ""),
-      });
+      };
+      payerEntries.push(entry);
+      recent.push(entry);
     }
+    payerEntries.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.rowNumber - a.rowNumber);
+    recentByPayer[payer] = payerEntries.slice(0, 15);
   });
 
   recent.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.rowNumber - a.rowNumber);
@@ -124,7 +133,8 @@ function readMeta(ss) {
     },
     totals,
     byPayer,
-    recent: recent.slice(0, 30),
+    recentByPayer,
+    recent: recent.slice(0, 45),
   };
 }
 

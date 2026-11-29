@@ -118,6 +118,7 @@ export function FinanceWorkspace({
   const [expCurrency, setExpCurrency] = useState("THB");
   const [expCountry, setExpCountry] = useState("Thailand");
   const [expStatus, setExpStatus] = useState("");
+  const [expFilter, setExpFilter] = useState<"All" | ExpensePayer>("All");
   const [collectionView, setCollectionView] = useState<CollectionView>("payment");
   const [sale, setSale] = useState<SalesCopy>();
   const [records, setRecords] = useState<FinanceRecord[]>([]);
@@ -882,21 +883,57 @@ export function FinanceWorkspace({
               )}
 
               <div className={styles.overviewSection}>
+                <h3>Spend by Team Member (Click to Filter)</h3>
+                <div className={styles.roadmapGrid}>
+                  {(["Amit", "Aneesh", "Alaknanda"] as const).map((member) => {
+                    const stats = expenseMeta?.byPayer?.[member] || { THB: 0, INR: 0, USD: 0, count: 0 };
+                    const isSelected = expFilter === member;
+                    return (
+                      <button
+                        key={member}
+                        type="button"
+                        className={`${styles.payerCard} ${isSelected ? styles.payerCardActive : ""}`}
+                        aria-pressed={isSelected}
+                        onClick={() => setExpFilter(isSelected ? "All" : member)}
+                      >
+                        <div className={styles.roadmapTop}>
+                          <strong>{member}</strong>
+                          <span className={styles.phaseBadge}>
+                            {stats.count} {stats.count === 1 ? "entry" : "entries"}
+                          </span>
+                        </div>
+                        <div className={styles.payerCardTotals}>
+                          {(member !== "Aneesh" || stats.THB > 0) && (
+                            <span>฿{stats.THB.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          )}
+                          <span>₹{stats.INR.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          <span>${stats.USD.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        </div>
+                        <small style={{ color: "#5b554b" }}>
+                          {isSelected ? "Showing " + member + " · Click to show all" : "Click to view " + member + "'s entries"}
+                        </small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className={styles.overviewSection}>
                 <h3>1-Tap Mobile Entry Links (Share With Team)</h3>
                 <div className={styles.roadmapGrid}>
                   <div className={styles.roadmapCard}>
                     <strong>Amit Mobile Entry</strong>
-                    <p>Pre-selected for Amit (Thailand / THB).</p>
+                    <p>Default Thailand / THB (also supports USD &amp; INR).</p>
                     <a href="/expense/amit" target="_blank" rel="noreferrer">Open /expense/amit ↗</a>
                   </div>
                   <div className={styles.roadmapCard}>
                     <strong>Aneesh Mobile Entry</strong>
-                    <p>Mobile-only form locked to Aneesh (India / INR or THB).</p>
+                    <p>Default India / INR (also supports USD).</p>
                     <a href="/expense/aneesh" target="_blank" rel="noreferrer">Open /expense/aneesh ↗</a>
                   </div>
                   <div className={styles.roadmapCard}>
                     <strong>Alaknanda Mobile Entry</strong>
-                    <p>Mobile-only form locked to Alaknanda (Thailand / THB).</p>
+                    <p>Default Thailand / THB (also supports USD &amp; INR).</p>
                     <a href="/expense/alaknanda" target="_blank" rel="noreferrer">Open /expense/alaknanda ↗</a>
                   </div>
                 </div>
@@ -970,8 +1007,16 @@ export function FinanceWorkspace({
                   </label>
                   <label>
                     Currency
-                    <select value={expCurrency} onChange={(e) => setExpCurrency(e.target.value)}>
-                      {(expenseMeta?.lists.currencies || ["THB", "INR", "USD"]).map((c) => (
+                    <select
+                      value={expCurrency}
+                      onChange={(e) => {
+                        const c = e.target.value;
+                        setExpCurrency(c);
+                        if (c === "INR") setExpCountry("India");
+                        if (c === "THB") setExpCountry("Thailand");
+                      }}
+                    >
+                      {(expPayer === "Aneesh" ? ["INR", "USD"] : ["THB", "USD", "INR"]).map((c) => (
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
@@ -1036,56 +1081,85 @@ export function FinanceWorkspace({
               </div>
 
               <div className={styles.overviewSection}>
-                <h3>Recent Entries Across Team ({expenseMeta?.recent.length || 0})</h3>
-                {!expenseMeta?.recent.length ? (
-                  <p className={styles.railMuted}>No live entries loaded yet.</p>
-                ) : (
-                  <div className={styles.tableWrap}>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Payer</th>
-                          <th>Category</th>
-                          <th>Purpose / Vendor</th>
-                          <th>Amount</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {expenseMeta.recent.map((item) => (
-                          <tr key={item.payer + "-" + item.rowNumber}>
-                            <td>{item.date || "—"}</td>
-                            <td><strong>{item.payer}</strong></td>
-                            <td>{item.category}</td>
-                            <td>
-                              {item.purpose}
-                              {item.vendor && <><br /><small>{item.vendor}</small></>}
-                              {item.evidenceUrl && (
-                                <>
-                                  <br />
-                                  <a href={item.evidenceUrl} target="_blank" rel="noreferrer" style={{ fontSize: "0.78rem" }}>
-                                    Receipt ↗
-                                  </a>
-                                </>
-                              )}
-                            </td>
-                            <td>
-                              <strong>
-                                {item.currency} {item.amount.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </strong>
-                            </td>
-                            <td>
-                              <span className={`${styles.badge} ${item.postingStatus === "Posted" ? styles.badgePaid : styles.badgePartial}`}>
-                                {item.postingStatus || "Pending"}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                {(() => {
+                  const visibleEntries =
+                    expFilter === "All"
+                      ? expenseMeta?.recent || []
+                      : expenseMeta?.recentByPayer?.[expFilter] ||
+                        (expenseMeta?.recent || []).filter((item) => item.payer === expFilter);
+                  return (
+                    <>
+                      <div className={styles.sectionHeader}>
+                        <h3>
+                          {expFilter === "All" ? "Recent Entries Across Team" : expFilter + "'s Recent Entries"} ({visibleEntries.length})
+                        </h3>
+                        <div className={styles.filterPills} role="group" aria-label="Filter expenses by team member">
+                          {(["All", "Amit", "Aneesh", "Alaknanda"] as const).map((member) => (
+                            <button
+                              key={member}
+                              type="button"
+                              aria-pressed={expFilter === member}
+                              onClick={() => setExpFilter(member)}
+                            >
+                              {member}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {!visibleEntries.length ? (
+                        <p className={styles.railMuted}>
+                          {expFilter === "All" ? "No live entries loaded yet." : "No entries logged by " + expFilter + " yet."}
+                        </p>
+                      ) : (
+                        <div className={styles.tableWrap}>
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Date</th>
+                                <th>Payer</th>
+                                <th>Category</th>
+                                <th>Purpose / Vendor</th>
+                                <th>Amount</th>
+                                <th>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {visibleEntries.map((item) => (
+                                <tr key={item.payer + "-" + item.rowNumber}>
+                                  <td>{item.date || "—"}</td>
+                                  <td><strong>{item.payer}</strong></td>
+                                  <td>{item.category}</td>
+                                  <td>
+                                    {item.purpose}
+                                    {item.vendor && <><br /><small>{item.vendor}</small></>}
+                                    {item.evidenceUrl && (
+                                      <>
+                                        <br />
+                                        <a href={item.evidenceUrl} target="_blank" rel="noreferrer" style={{ fontSize: "0.78rem" }}>
+                                          Receipt ↗
+                                        </a>
+                                      </>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <strong>
+                                      {item.currency} {item.amount.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </strong>
+                                  </td>
+                                  <td>
+                                    <span className={`${styles.badge} ${item.postingStatus === "Posted" ? styles.badgePaid : styles.badgePartial}`}>
+                                      {item.postingStatus || "Pending"}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </section>
           )}
