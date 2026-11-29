@@ -45,7 +45,7 @@ const tabs = [
   ["ledger", "Ledger"],
   ["withholding", "Tax Summary"],
   ["expenses", "Expenses"],
-  ["sales", "Sales Master"],
+
 ] as const;
 type Tab = (typeof tabs)[number][0];
 type CollectionView = "payment" | "receipt";
@@ -92,6 +92,7 @@ export function FinanceWorkspace({
   const [taxData, setTaxData] = useState<TaxData>();
   const [bookRows, setBookRows] = useState<BookRow[]>([]);
   const [paidDates, setPaidDates] = useState<Record<string, string>>({});
+  const [adminOpen, setAdminOpen] = useState(false);
   const [storageInfo, setStorageInfo] = useState<BookStorage>();
   const [masterMessage, setMasterMessage] = useState("");
   const [history, setHistory] = useState<EditableInvoice[]>([]);
@@ -280,7 +281,7 @@ export function FinanceWorkspace({
         setPaymentId(item.id);
         form.reset();
         if (canSync && (row.fromMaster || bookRows.some((r) => r.number.toUpperCase() === row.reference))) {
-          await postConfirmedPayment(item, row.reference);
+          await postConfirmedPayment(item, row.reference, row.customer);
         } else {
           setMessage("Payment saved on this browser.");
         }
@@ -291,18 +292,20 @@ export function FinanceWorkspace({
   }
 
   function postPayment(item: BankPayment, invoice: LedgerRow) {
-    startSaving(() => postConfirmedPayment(item, invoice.reference));
+    startSaving(() => postConfirmedPayment(item, invoice.reference, invoice.customer));
   }
 
-  async function postConfirmedPayment(item: BankPayment, invoiceRef: string) {
+  async function postConfirmedPayment(item: BankPayment, invoiceRef: string, customer?: string) {
     try {
       const result = await syncReceipt({
         requestId: item.id,
         invoiceNo: invoiceRef,
+        customer,
         date: item.date,
         amount: Number(BigInt(item.amount)) / 100,
         charges: 0,
       });
+      if (result.received) setMessage(result.backedUp ? "Payment recorded and backed up to Sales Master." : "Payment recorded. " + (result.backupWarning || ""));
       if (!result.received) throw new Error(result.error || "The sync could not be confirmed.");
     } catch (error) {
       const reason = error instanceof Error ? error.message : "";
@@ -310,7 +313,7 @@ export function FinanceWorkspace({
       return;
     }
 
-    setMessage("Payment recorded and synced.");
+
     if (bookRows.some((book) => book.number.toUpperCase() === invoiceRef)) {
       try {
         const books = await bookOverview();
@@ -356,14 +359,24 @@ export function FinanceWorkspace({
               <p className={styles.brandSub}>Subata Holdings Co., Ltd. · Commission &amp; Invoicing</p>
             </div>
           </div>
-          <button
-            type="button"
-            className={styles.refreshBtn}
-            disabled={loading || saving}
-            onClick={() => refreshAll(active === "withholding")}
-          >
-            {loading ? "Syncing…" : "Refresh data"}
-          </button>
+          <div className={styles.brandActions}>
+            <button
+              type="button"
+              className={styles.refreshBtn}
+              disabled={loading || saving}
+              onClick={() => refreshAll(active === "withholding")}
+            >
+              {loading ? "Syncing…" : "Refresh data"}
+            </button>
+            <button
+              type="button"
+              className={styles.refreshBtn}
+              aria-expanded={adminOpen}
+              onClick={() => setAdminOpen(true)}
+            >
+              ⚙ Settings
+            </button>
+          </div>
         </div>
         <div className={styles.navTabs}>
           {tabs.map(([id, label]) => (
@@ -830,29 +843,6 @@ export function FinanceWorkspace({
                   </>
                 )}
 
-                {active === "sales" && (
-                  <>
-                    <h2>Sales Master &amp; Storage</h2>
-                    <p>
-                      {master
-                        ? "Connected to your historical Sales Master Google Sheet."
-                        : masterMessage
-                        ? "Sales Master status: " + masterMessage + " (You can still open the workbook directly below.)"
-                        : canSync
-                        ? "Invoice Books storage is active. Click below to open your Master Sales workbook."
-                        : "The Sheets connection is offline. You can open the workbook directly below."}
-                    </p>
-                    {storageInfo && (
-                      <p>
-                        <strong>Invoice Books storage:</strong> {Math.round(storageInfo.usedBytes / 1024)} KB used of{" "}
-                        {Math.round(storageInfo.limitBytes / 1024)} KB ({storageInfo.percentUsed}%).
-                      </p>
-                    )}
-                    <a href={sheet} target="_blank" rel="noreferrer">
-                      Open Sales Master Google Sheet
-                    </a>
-                  </>
-                )}
               </div>
               {active === "collections" && collectionView === "receipt" && row && payment && (
                 <PaymentReceipt row={row} payment={payment} />
@@ -894,7 +884,7 @@ export function FinanceWorkspace({
               <button type="button" disabled={saving} onClick={() => navigate("expenses")}>
                 <span>Business expenses</span><strong>Phase 2</strong>
               </button>
-              <button type="button" disabled={saving} onClick={() => navigate("sales")}>
+              <button type="button" disabled={saving} onClick={() => setAdminOpen(true)}>
                 <span>Invoice Books storage</span>
                 <strong>{storageInfo ? storageInfo.percentUsed + "%" : loading ? "…" : "Unavailable"}</strong>
               </button>
@@ -935,6 +925,81 @@ export function FinanceWorkspace({
           </section>
         </aside>
       </div>
+          {adminOpen && (
+        <div className={`${styles.drawerBackdrop} ${styles.noPrint}`} onClick={() => setAdminOpen(false)}>
+          <aside
+            className={styles.drawerPanel}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-drawer-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.drawerHeader}>
+              <div>
+                <p className={styles.accessEyebrow} style={{ color: "#85735d" }}>Admin &amp; Disaster Recovery</p>
+                <h2 id="admin-drawer-title">Settings &amp; Sales Master</h2>
+              </div>
+              <button type="button" className={styles.drawerClose} onClick={() => setAdminOpen(false)} aria-label="Close settings">
+                ✕
+              </button>
+            </div>
+            <div className={styles.drawerBody}>
+              <section className={styles.drawerSection}>
+                <h3>Sales Master Auto-Backup</h3>
+                <p className={styles.drawerStatus}>
+                  <span className={`${styles.badge} ${master ? styles.badgePaid : styles.badgePartial}`}>
+                    {master ? "Connected & Active" : "Setup Needed / Offline"}
+                  </span>
+                </p>
+                <p>
+                  Every approved invoice and bank collection logged in Subata Settle is automatically mirrored to your{" "}
+                  <strong>Sales Master</strong> Google Sheet (<em>Invoice Register</em> &amp; <em>Collections Log</em>) so your records stay safe even if the website ever goes down.
+                </p>
+                {masterMessage && !master && (
+                  <p className={styles.railMuted}>Status detail: {masterMessage}</p>
+                )}
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={loading || saving}
+                  onClick={() => refreshAll(true)}
+                >
+                  {loading ? "Checking connection…" : "Test & Refresh Backup Connection"}
+                </button>
+              </section>
+
+              <section className={styles.drawerSection}>
+                <h3>Invoice Books Storage</h3>
+                <p>
+                  {storageInfo
+                    ? `${Math.round(storageInfo.usedBytes / 1024)} KB used of ${Math.round(storageInfo.limitBytes / 1024)} KB (${storageInfo.percentUsed}%).`
+                    : "Storage usage is unavailable."}
+                </p>
+                {storageInfo && (
+                  <div className={styles.progressTrack}>
+                    <div
+                      className={styles.progressFill}
+                      style={{ width: `${Math.min(100, storageInfo.percentUsed)}%` }}
+                    />
+                  </div>
+                )}
+              </section>
+
+              <section className={styles.drawerSection}>
+                <h3>Master Google Sheets</h3>
+                <div className={styles.railLinks}>
+                  <a href={sheet} target="_blank" rel="noreferrer">
+                    Open Sales Master Google Sheet ↗
+                  </a>
+                  <a href={financeSheet} target="_blank" rel="noreferrer">
+                    Open Finance &amp; Expenses Master Sheet ↗
+                  </a>
+                </div>
+              </section>
+            </div>
+          </aside>
+        </div>
+      )}
     </>
   );
 }

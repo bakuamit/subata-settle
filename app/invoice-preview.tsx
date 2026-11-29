@@ -12,7 +12,7 @@ import {
 import { InvoiceAmountInWords, InvoicePaymentDetails } from "./invoice-details";
 import { ProsperInvoice } from "./prosper-invoice";
 import { formatInvoiceDate } from "./invoice-format";
-import { syncInvoice, syncReceipt } from "./sheets-sync";
+import { backupInvoiceToSalesMaster, syncInvoice, syncReceipt } from "./sheets-sync";
 import { InvoiceHistoryPanel, saveToInvoiceHistory } from "./invoice-history-panel";
 import type { EditableInvoice, InvoiceDetails, InvoiceLine as Line, ProsperCopy, SalesCopy } from "./history-types";
 import { cents, instalmentDue } from "./sale-pricing";
@@ -211,7 +211,46 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   }
 
   function saveInvoice() {
-    startSync(async()=>{const r=await approveInvoice(salesCopy(),!saleInput && developer!=="sansiri" || taxConfirmed);setSaveState(x=>({...x,invoiceNo:r.invoiceNo,message:r.error || "Invoice approved."}));});
+    startSync(async () => {
+      const copy = salesCopy();
+      const r = await approveInvoice(copy, (!saleInput && developer !== "sansiri") || taxConfirmed);
+      if (r.error || !r.invoiceNo) {
+        setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: r.error || "Could not approve invoice." }));
+        return;
+      }
+      const commissionGross = printedLines
+        .filter(({ line }) => line.method === "percentage")
+        .reduce((sum, { amount }) => sum + (amount ? amount.gross : BigInt(0)), BigInt(0));
+      const bonusGross = invoice.gross - commissionGross;
+      const backup = await backupInvoiceToSalesMaster({
+        requestId: copy.id,
+        invoiceNo: r.invoiceNo,
+        series: "sales",
+        date: details.date,
+        customer: billTo,
+        developer: profile?.name || developer || billTo,
+        buyer: details.client,
+        project: details.reference,
+        unit: details.unit,
+        saleRef: saveState.saleRef,
+        sellingPrice: sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
+        commissionBase: customPrice !== null ? Number(customPrice) / 100 : sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
+        commission: Number(commissionGross) / 100,
+        bonus: Number(bonusGross) / 100,
+        base: Number(invoice.subtotal) / 100,
+        vat: Number(invoice.vat) / 100,
+        gross: Number(invoice.gross) / 100,
+        wht: Number(invoice.withholding) / 100,
+        net: Number(invoice.net) / 100,
+        snapshot: JSON.stringify({ ...copy, invoiceNo: r.invoiceNo, taxConfirmed }),
+      });
+      const backupNote = backup.backedUp || backup.invoiceNo
+        ? " Backed up to Sales Master."
+        : backup.error
+        ? " (Sales Master backup: " + backup.error + ")"
+        : "";
+      setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: "Invoice approved." + backupNote }));
+    });
   }
 
   function recordReceipt() {
