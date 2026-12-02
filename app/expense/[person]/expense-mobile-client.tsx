@@ -1,16 +1,52 @@
 "use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useRef, useState, useTransition, type ChangeEvent, type FormEvent } from "react";
 import { getExpenseMeta, submitExpense, unlockExpensePin, type ExpenseMeta, type ExpensePayer } from "../../expense-sync";
 import styles from "../../preview.module.css";
 
+type ExpenseCurrency = "THB" | "INR" | "USD";
+
 const currencySymbol: Record<string, string> = { THB: "฿", INR: "₹", USD: "$" };
 
-const PAYER_CURRENCIES: Record<ExpensePayer, string[]> = {
+const PAYER_CURRENCIES: Record<ExpensePayer, ExpenseCurrency[]> = {
   Amit: ["THB", "USD", "INR"],
   Alaknanda: ["THB", "USD", "INR"],
-  Aneesh: ["INR", "USD"],
+  Aneesh: ["INR", "USD", "THB"],
 };
+
+// Leave room under the Server Action limit for base64 encoding and the expense fields.
+const maxReceiptBytes = 700_000;
+
+async function prepareReceipt(file: File): Promise<File> {
+  if (file.size <= maxReceiptBytes) return file;
+
+  const imageUrl = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = imageUrl;
+    await image.decode();
+
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not resize receipt photo.");
+
+    for (const [maxDimension, quality] of [[1800, 0.8], [1200, 0.65]]) {
+      const scale = Math.min(1, maxDimension / Math.max(image.naturalWidth, image.naturalHeight));
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const photo = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (photo && photo.size <= maxReceiptBytes) {
+        return new File([photo], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: photo.type });
+      }
+    }
+    throw new Error("Receipt photo is too large.");
+  } finally {
+    URL.revokeObjectURL(imageUrl);
+  }
+}
 
 export function ExpenseMobileClient({
   payer,
@@ -30,6 +66,9 @@ export function ExpenseMobileClient({
   const [currency, setCurrency] = useState(payer === "Aneesh" ? "INR" : "THB");
   const [country, setCountry] = useState(payer === "Aneesh" ? "India" : "Thailand");
   const [receiptFile, setReceiptFile] = useState<{ base64: string; name: string; mime: string } | null>(null);
+  const [readingReceipt, setReadingReceipt] = useState(false);
+  const attachmentInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState("");
   const [pending, startTransition] = useTransition();
 
@@ -48,29 +87,35 @@ export function ExpenseMobileClient({
     });
   }
 
-  async function handleFileChange(file: File | null) {
-    if (!file) {
-      setReceiptFile(null);
-      return;
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const selected = input.files?.[0];
+    input.value = "";
+    if (!selected) return;
+
+    setReadingReceipt(true);
+    setStatus("Preparing receipt photo…");
+    try {
+      const photo = await prepareReceipt(selected);
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+        reader.onerror = reject;
+        reader.readAsDataURL(photo);
+      });
+      if (!base64) throw new Error("Receipt photo is empty.");
+      setReceiptFile({ base64, name: photo.name, mime: photo.type || "image/jpeg" });
+      setStatus("");
+    } catch {
+      setStatus("Could not attach this receipt. Try a smaller JPEG or PNG.");
+    } finally {
+      setReadingReceipt(false);
     }
-    if (file.size > 4_000_000) {
-      setStatus("Please choose a receipt photo under 4 MB.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || "");
-      const base64 = dataUrl.split(",")[1] || "";
-      if (base64) {
-        setReceiptFile({ base64, name: file.name, mime: file.type || "image/jpeg" });
-        setStatus("Receipt photo attached: " + file.name);
-      }
-    };
-    reader.readAsDataURL(file);
   }
 
   function handleExpenseSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (readingReceipt || pending) return;
     const form = e.currentTarget;
     const fd = new FormData(form);
     const amount = Number(fd.get("amount"));
@@ -169,35 +214,12 @@ export function ExpenseMobileClient({
 
       <section className={styles.financePanel}>
         <div className={styles.kpiGrid}>
-          {(payer !== "Aneesh" || myTotals.THB > 0) && (
-            <div className={styles.kpiCard}>
-              <span>Your THB logged</span>
-              <strong>฿{myTotals.THB.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+          {allowedCurrencies.map((code) => (
+            <div key={code} className={styles.kpiCard}>
+              <span>Your {code} logged</span>
+              <strong>{currencySymbol[code]}{myTotals[code].toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
             </div>
-          )}
-          {payer === "Aneesh" ? (
-            <>
-              <div className={styles.kpiCard}>
-                <span>Your INR logged</span>
-                <strong>₹{myTotals.INR.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-              </div>
-              <div className={styles.kpiCard}>
-                <span>Your USD logged</span>
-                <strong>${myTotals.USD.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className={styles.kpiCard}>
-                <span>Your USD logged</span>
-                <strong>${myTotals.USD.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-              </div>
-              <div className={styles.kpiCard}>
-                <span>Your INR logged</span>
-                <strong>₹{myTotals.INR.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-              </div>
-            </>
-          )}
+          ))}
         </div>
 
         {meta && !meta.configured && (
@@ -279,21 +301,26 @@ export function ExpenseMobileClient({
             Purpose / Description *
             <input name="purpose" placeholder="What was this expense for?" required />
           </label>
-          <label>
-            Receipt photo (optional — saved to Drive)
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
-            />
-          </label>
+          <div role="group" aria-label="Receipt photo (optional)">
+            <p>Receipt photo (optional)</p>
+            <div className={styles.currencyToggle}>
+              <button type="button" disabled={readingReceipt || pending} onClick={() => attachmentInput.current?.click()}>
+                Attach image
+              </button>
+              <button type="button" disabled={readingReceipt || pending} onClick={() => cameraInput.current?.click()}>
+                Take photo
+              </button>
+            </div>
+            <input ref={attachmentInput} type="file" accept="image/*" hidden onChange={handleFileChange} />
+            <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={handleFileChange} />
+            {receiptFile && <p role="status">Attached: {receiptFile.name}</p>}
+          </div>
           <label>
             Notes (optional)
             <input name="notes" placeholder="Client, property, or extra context" />
           </label>
 
-          <button type="submit" className={styles.primaryBtn} style={{ width: "100%", padding: "0.8rem" }} disabled={pending}>
+          <button type="submit" className={styles.primaryBtn} style={{ width: "100%", padding: "0.8rem" }} disabled={pending || readingReceipt}>
             {pending ? "Submitting…" : "Submit Expense"}
           </button>
           {status && <p role="status" style={{ marginTop: "0.5rem", fontWeight: 600 }}>{status}</p>}
