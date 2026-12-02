@@ -1,10 +1,42 @@
 "use client";
 
-import { useRef, useState, useTransition, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, useTransition, type ChangeEvent, type FormEvent } from "react";
 import { getExpenseMeta, submitExpense, unlockExpensePin, type ExpenseMeta, type ExpensePayer } from "../../expense-sync";
 import styles from "../../preview.module.css";
 
-type ExpenseCurrency = "THB" | "INR" | "USD";
+import type { ExpenseCurrency, ReceiptDetails } from "./receipt-details";
+
+type ExpenseFields = Required<ReceiptDetails>;
+type ExpenseDraft = {
+  values: ExpenseFields;
+  manual: Partial<Record<keyof ExpenseFields, true>>;
+  beforeScan: ReceiptDetails;
+};
+
+function clearSuggestions(draft: ExpenseDraft): ExpenseDraft {
+  return { ...draft, values: { ...draft.values, ...draft.beforeScan }, beforeScan: {} };
+}
+
+function applySuggestions(draft: ExpenseDraft, suggestions: ReceiptDetails): ExpenseDraft {
+  const { values, manual } = draft;
+  const next = { ...values };
+  const beforeScan: ReceiptDetails = {};
+  function suggest<K extends keyof ExpenseFields>(key: K) {
+    const value: ExpenseFields[K] | undefined = suggestions[key] as ExpenseFields[K] | undefined;
+    if (value && !manual[key]) {
+      beforeScan[key] = values[key];
+      next[key] = value;
+    }
+  }
+  suggest("amount");
+  suggest("vendor");
+  suggest("date");
+  suggest("currency");
+  suggest("country");
+  suggest("purpose");
+  suggest("paymentMethod");
+  return { values: next, manual, beforeScan };
+}
 
 const currencySymbol: Record<string, string> = { THB: "฿", INR: "₹", USD: "$" };
 
@@ -18,7 +50,7 @@ const PAYER_CURRENCIES: Record<ExpensePayer, ExpenseCurrency[]> = {
 const maxReceiptBytes = 700_000;
 
 async function prepareReceipt(file: File): Promise<File> {
-  if (file.size <= maxReceiptBytes) return file;
+  if (file.size <= maxReceiptBytes && /^image\/(?:jpeg|png|webp|bmp|gif|tiff)$/i.test(file.type)) return file;
 
   const imageUrl = URL.createObjectURL(file);
   try {
@@ -63,14 +95,51 @@ export function ExpenseMobileClient({
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
   const [meta, setMeta] = useState<ExpenseMeta | undefined>(initialMeta);
-  const [currency, setCurrency] = useState(payer === "Aneesh" ? "INR" : "THB");
-  const [country, setCountry] = useState(payer === "Aneesh" ? "India" : "Thailand");
+  const [draft, setDraft] = useState<ExpenseDraft>(() => ({
+    values: {
+      currency: payer === "Aneesh" ? "INR" : "THB",
+      country: payer === "Aneesh" ? "India" : "Thailand",
+      date: today,
+      amount: "",
+      vendor: "",
+      purpose: "",
+      paymentMethod: "",
+    },
+    manual: {},
+    beforeScan: {},
+  }));
+  const { currency, country } = draft.values;
   const [receiptFile, setReceiptFile] = useState<{ base64: string; name: string; mime: string } | null>(null);
-  const [readingReceipt, setReadingReceipt] = useState(false);
+  const [preparingReceipt, setPreparingReceipt] = useState(false);
+  const [receiptStatus, setReceiptStatus] = useState("");
+  const activeScan = useRef<AbortController | null>(null);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState("");
   const [pending, startTransition] = useTransition();
+
+  useEffect(() => () => activeScan.current?.abort(), []);
+
+  function editFields(changes: Partial<ExpenseFields>) {
+    setDraft((current) => {
+      const manual = { ...current.manual };
+      const beforeScan = { ...current.beforeScan };
+      for (const key of Object.keys(changes) as (keyof ExpenseFields)[]) {
+        manual[key] = true;
+        delete beforeScan[key];
+      }
+      return { values: { ...current.values, ...changes }, manual, beforeScan };
+    });
+  }
+
+  function removeReceipt() {
+    activeScan.current?.abort();
+    activeScan.current = null;
+    setPreparingReceipt(false);
+    setReceiptFile(null);
+    setReceiptStatus("");
+    setDraft(clearSuggestions);
+  }
 
   function handlePinSubmit(e: FormEvent) {
     e.preventDefault();
@@ -93,10 +162,14 @@ export function ExpenseMobileClient({
     input.value = "";
     if (!selected) return;
 
-    setReadingReceipt(true);
-    setStatus("Preparing receipt photo…");
+    removeReceipt();
+    const scan = new AbortController();
+    activeScan.current = scan;
+    setPreparingReceipt(true);
+    setReceiptStatus("Preparing receipt photo…");
+    let photo: File;
     try {
-      const photo = await prepareReceipt(selected);
+      photo = await prepareReceipt(selected);
       const base64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
@@ -104,18 +177,36 @@ export function ExpenseMobileClient({
         reader.readAsDataURL(photo);
       });
       if (!base64) throw new Error("Receipt photo is empty.");
+      if (scan.signal.aborted) return;
       setReceiptFile({ base64, name: photo.name, mime: photo.type || "image/jpeg" });
-      setStatus("");
+      setPreparingReceipt(false);
     } catch {
-      setStatus("Could not attach this receipt. Try a smaller JPEG or PNG.");
-    } finally {
-      setReadingReceipt(false);
+      if (!scan.signal.aborted) {
+        setPreparingReceipt(false);
+        setReceiptStatus("Could not attach this receipt. Try a JPEG or PNG.");
+      }
+      return;
+    }
+
+    setReceiptStatus("Reading receipt…");
+    try {
+      const { scanReceipt } = await import("./scan-receipt");
+      const details = await scanReceipt(photo, scan.signal);
+      if (scan.signal.aborted) return;
+      if (details.date && details.date > today) delete details.date;
+      if (details.country && meta && !meta.lists.countries.includes(details.country)) delete details.country;
+      setDraft((current) => applySuggestions(current, details));
+      setReceiptStatus(Object.values(details).some(Boolean)
+        ? "Check the suggested details and edit them before submitting."
+        : "Could not read the receipt clearly. Enter the details below.");
+    } catch {
+      if (!scan.signal.aborted) setReceiptStatus("Could not read the receipt. Enter the details below.");
     }
   }
 
   function handleExpenseSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (readingReceipt || pending) return;
+    if (preparingReceipt || pending) return;
     const form = e.currentTarget;
     const fd = new FormData(form);
     const amount = Number(fd.get("amount"));
@@ -124,6 +215,8 @@ export function ExpenseMobileClient({
       setStatus("Enter a valid amount and purpose.");
       return;
     }
+    activeScan.current?.abort();
+    setReceiptStatus("");
     setStatus("Saving expense to Subata Finance Ledger…");
     startTransition(async () => {
       const res = await submitExpense({
@@ -153,6 +246,11 @@ export function ExpenseMobileClient({
       }
       form.reset();
       setReceiptFile(null);
+      setDraft({
+        values: { currency, country, date: today, amount: "", vendor: "", purpose: "", paymentMethod: "" },
+        manual: {},
+        beforeScan: {},
+      });
       setStatus("Expense logged to " + payer + " Entry (Row " + res.rowNumber + ").");
       const fresh = await getExpenseMeta();
       setMeta(fresh);
@@ -213,15 +311,6 @@ export function ExpenseMobileClient({
       </header>
 
       <section className={styles.financePanel}>
-        <div className={styles.kpiGrid}>
-          {allowedCurrencies.map((code) => (
-            <div key={code} className={styles.kpiCard}>
-              <span>Your {code} logged</span>
-              <strong>{currencySymbol[code]}{myTotals[code].toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-            </div>
-          ))}
-        </div>
-
         {meta && !meta.configured && (
           <p className={styles.accessError} role="alert">
             {meta.error}
@@ -229,6 +318,27 @@ export function ExpenseMobileClient({
         )}
 
         <form onSubmit={handleExpenseSubmit} className={styles.mobileForm}>
+          <div role="group" aria-label="Receipt photo (optional)">
+            <div className={styles.currencyToggle}>
+              <button className={styles.primaryBtn} type="button" disabled={pending} onClick={() => cameraInput.current?.click()}>
+                Take photo
+              </button>
+              <button type="button" disabled={pending} onClick={() => attachmentInput.current?.click()}>
+                Attach image
+              </button>
+            </div>
+            <input ref={attachmentInput} type="file" accept="image/*" hidden onChange={handleFileChange} />
+            <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={handleFileChange} />
+            {receiptFile && (
+              <div className={styles.expenseReceiptPreview}>
+                <img src={`data:${receiptFile.mime};base64,${receiptFile.base64}`} alt="Selected receipt" />
+                <button type="button" disabled={pending} onClick={removeReceipt}>Remove photo</button>
+              </div>
+            )}
+            {preparingReceipt && <button type="button" onClick={removeReceipt}>Remove photo</button>}
+            {receiptStatus && <p role="status">{receiptStatus}</p>}
+          </div>
+
           <div className={styles.currencyToggle} role="group" aria-label="Currency">
             {allowedCurrencies.map((c) => (
               <button
@@ -236,9 +346,8 @@ export function ExpenseMobileClient({
                 type="button"
                 aria-pressed={currency === c}
                 onClick={() => {
-                  setCurrency(c);
-                  if (c === "INR") setCountry("India");
-                  if (c === "THB") setCountry("Thailand");
+                  editFields(c === "INR" ? { currency: c, country: "India" }
+                    : c === "THB" ? { currency: c, country: "Thailand" } : { currency: c });
                 }}
               >
                 {currencySymbol[c] || ""} {c}
@@ -249,15 +358,15 @@ export function ExpenseMobileClient({
           <div className={styles.fields}>
             <label>
               Date
-              <input type="date" name="date" defaultValue={today} max={today} required />
+              <input type="date" name="date" value={draft.values.date} onChange={(e) => editFields({ date: e.target.value })} max={today} required />
             </label>
             <label>
               Amount ({currency})
-              <input type="number" step="0.01" min="0.01" name="amount" inputMode="decimal" placeholder="0.00" required />
+              <input type="number" step="0.01" min="0.01" name="amount" value={draft.values.amount} onChange={(e) => editFields({ amount: e.target.value })} inputMode="decimal" placeholder="0.00" required />
             </label>
             <label>
               Country
-              <select value={country} onChange={(e) => setCountry(e.target.value)}>
+              <select value={country} onChange={(e) => editFields({ country: e.target.value })}>
                 {(meta?.lists.countries || ["Thailand", "India", "Other"]).map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
@@ -273,11 +382,11 @@ export function ExpenseMobileClient({
             </label>
             <label>
               Vendor / Payee
-              <input name="vendor" placeholder="e.g. Grab, PTT, Facebook Ads" />
+              <input name="vendor" value={draft.values.vendor} onChange={(e) => editFields({ vendor: e.target.value })} placeholder="e.g. Grab, PTT, Facebook Ads" />
             </label>
             <label>
               Payment Method
-              <input name="paymentMethod" placeholder="e.g. Cash, KBank, Credit Card" />
+              <input name="paymentMethod" value={draft.values.paymentMethod} onChange={(e) => editFields({ paymentMethod: e.target.value })} placeholder="e.g. Cash, KBank, Credit Card" />
             </label>
             <label>
               Business Status
@@ -299,28 +408,14 @@ export function ExpenseMobileClient({
 
           <label>
             Purpose / Description *
-            <input name="purpose" placeholder="What was this expense for?" required />
+            <input name="purpose" value={draft.values.purpose} onChange={(e) => editFields({ purpose: e.target.value })} placeholder="What was this expense for?" required />
           </label>
-          <div role="group" aria-label="Receipt photo (optional)">
-            <p>Receipt photo (optional)</p>
-            <div className={styles.currencyToggle}>
-              <button type="button" disabled={readingReceipt || pending} onClick={() => attachmentInput.current?.click()}>
-                Attach image
-              </button>
-              <button type="button" disabled={readingReceipt || pending} onClick={() => cameraInput.current?.click()}>
-                Take photo
-              </button>
-            </div>
-            <input ref={attachmentInput} type="file" accept="image/*" hidden onChange={handleFileChange} />
-            <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={handleFileChange} />
-            {receiptFile && <p role="status">Attached: {receiptFile.name}</p>}
-          </div>
           <label>
             Notes (optional)
             <input name="notes" placeholder="Client, property, or extra context" />
           </label>
 
-          <button type="submit" className={styles.primaryBtn} style={{ width: "100%", padding: "0.8rem" }} disabled={pending || readingReceipt}>
+          <button type="submit" className={styles.primaryBtn} style={{ width: "100%", padding: "0.8rem" }} disabled={pending || preparingReceipt}>
             {pending ? "Submitting…" : "Submit Expense"}
           </button>
           {status && <p role="status" style={{ marginTop: "0.5rem", fontWeight: 600 }}>{status}</p>}
@@ -328,6 +423,14 @@ export function ExpenseMobileClient({
       </section>
 
       <section className={styles.financePanel}>
+        <div className={styles.kpiGrid}>
+          {allowedCurrencies.map((code) => (
+            <div key={code} className={styles.kpiCard}>
+              <span>Your {code} logged</span>
+              <strong>{currencySymbol[code]}{myTotals[code].toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+            </div>
+          ))}
+        </div>
         <h3>Your Recent Entries ({myEntries.length})</h3>
         {myEntries.length === 0 ? (
           <p className={styles.railMuted}>No entries loaded yet.</p>

@@ -941,6 +941,24 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   color: #fff;
   border-color: #214c39;
 }
+.expenseReceiptPreview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.expenseReceiptPreview img {
+  width: 7rem;
+  height: 7rem;
+  object-fit: contain;
+  border: 1px solid #e2dacb;
+  border-radius: 0.45rem;
+}
+.currencyToggle button.primaryBtn {
+  background: #214c39;
+  border-color: #214c39;
+  color: #fff;
+}
 .filterPills {
   display: flex;
   flex-wrap: wrap;
