@@ -596,7 +596,7 @@ export function FinanceWorkspace({
           </div>
 
           <div ref={invoiceArea} tabIndex={-1} className={styles.invoiceArea} hidden={active !== "invoice"}>
-            {saleSaveMessage && <p role="status">{saleSaveMessage}</p>}
+            {saleSaveMessage && <p role="status" className={styles.noPrint}>{saleSaveMessage}</p>}
             <InvoicePreview
               key={sale ? `${sale.id}-${reviewCount}` : draftId}
               initialSale={sale}

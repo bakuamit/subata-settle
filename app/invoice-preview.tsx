@@ -80,6 +80,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     ? resolvePercentage(sellingPrice, customPrice, line.amount, priceBasis, line.basis, developer === "sansiri" && !currentTerms)
     : null);
   const sansiriTerms = developer === "sansiri" && currentTerms;
+  const titleFeeColumns = developer === "title";
   const invoice = calculateInvoice(lines.map((line, index) => ({
     amount: line.method === "fixed" ? parseAmount(line.amount) : percentageLines[index]?.amount ?? null,
     basis: line.basis,
@@ -488,8 +489,8 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
                 <th scope="col">ลำดับ<small>No.</small></th>
                 <th scope="col">รายการ<small>Description</small></th>
                 <th scope="col">ค่านายหน้า<small>Commission %</small></th>
-                <th scope="col">ราคาต่อหน่วย<small>Unit price (THB)</small></th>
-                <th scope="col">จำนวนเงิน<small>{sansiriTerms ? "Amount incl. VAT (THB)" : "Amount (THB)"}</small></th>
+                <th scope="col">{titleFeeColumns ? "ค่าตอบแทนรวมภาษีมูลค่าเพิ่ม" : "ราคาต่อหน่วย"}<small>{titleFeeColumns ? "Fee incl. VAT (THB)" : "Unit price (THB)"}</small></th>
+                <th scope="col">{titleFeeColumns ? "จำนวนเงินก่อนภาษีมูลค่าเพิ่ม" : "จำนวนเงิน"}<small>{titleFeeColumns ? "Amount excl. VAT (THB)" : sansiriTerms ? "Amount incl. VAT (THB)" : "Amount (THB)"}</small></th>
               </tr>
             </thead>
             <tbody>{printedLines.map(({ line, amount, percentage }, index) => (
@@ -497,7 +498,9 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
                   <td>{index + 1}</td>
                   <th scope="row">{line.description || "Line item"}</th>
                   <td>{percentage ? line.amount.trim() + "%" : ""}</td>
-                  <td>{percentage ? formatAmount(percentage.shownBasis) : amount && formatAmount(sansiriTerms ? amount.gross : amount.base)}</td>
+                  <td>{titleFeeColumns
+                    ? amount && formatAmount(amount.gross)
+                    : percentage ? formatAmount(percentage.shownBasis) : amount && formatAmount(sansiriTerms ? amount.gross : amount.base)}</td>
                   <td>{amount && formatAmount(sansiriTerms ? amount.gross : amount.base)}</td>
                 </tr>
             ))}</tbody>
