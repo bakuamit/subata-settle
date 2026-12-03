@@ -12,7 +12,13 @@ export const profiles = {
     guidance: "Percentage fees start with the selling price. Commission and fixed incentive default to VAT inclusive.",
   },
   prosper: { name: "Prosper", billTo: "Prosper Hospitality Co., Ltd.", address: "", taxId: "", guidance: "" },
-  title: { name: "Title Group", billTo: "", address: "", taxId: "", guidance: "Enter the billing name and choose the agreed price and VAT basis." },
+  title: {
+    name: "The Title",
+    billTo: "Rhom Bho Property PLC.",
+    address: "234 Moo 5 Sakhu Subdistrict, Thalang District, Phuket 83110",
+    taxId: "0107559000478",
+    guidance: "Choose the agreed price and VAT basis.",
+  },
   canvaz: { name: "Canvaz", billTo: "", address: "", taxId: "", guidance: "Enter the billing entity and confirm the fee and VAT terms for this sale." },
   other: { name: "Other customer", billTo: "", address: "", taxId: "", guidance: "Enter the customer’s billing details and the agreed fee terms." },
 };
