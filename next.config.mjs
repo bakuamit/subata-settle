@@ -9,6 +9,14 @@ export default {
     ] }];
   },
   async redirects() {
-    return [{ source: "/labs/billing", destination: "/", permanent: false }];
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "subata-settle.vercel.app" }],
+        destination: "https://settle.amitpassi.com/:path*",
+        permanent: true,
+      },
+      { source: "/labs/billing", destination: "/", permanent: false },
+    ];
   },
 };
