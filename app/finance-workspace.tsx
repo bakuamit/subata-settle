@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { InvoicePreview } from "./invoice-preview";
 import { LedgerReport } from "./ledger-report";
@@ -122,6 +122,12 @@ export function FinanceWorkspace({
   const [collectionView, setCollectionView] = useState<CollectionView>("payment");
   const [sale, setSale] = useState<SalesCopy>();
   const [saleSaveMessage, setSaleSaveMessage] = useState("");
+  const [savingSale, setSavingSale] = useState(false);
+  const [reviewCount, setReviewCount] = useState(0);
+  const invoiceArea = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reviewCount) invoiceArea.current?.focus();
+  }, [reviewCount]);
   const [records, setRecords] = useState<FinanceRecord[]>([]);
   const [master, setMaster] = useState<MasterLedger>();
   const [taxData, setTaxData] = useState<TaxData>();
@@ -575,19 +581,26 @@ export function FinanceWorkspace({
 
           <div hidden={active !== "input"}>
             <SaleInput
-              onReview={(copy, saveMessage) => {
+              onReview={(copy) => {
                 setSale(copy);
-                setSaleSaveMessage(saveMessage);
+                setReviewCount(count => count + 1);
+                setSavingSale(true);
+                setSaleSaveMessage("Saving sale draft…");
                 navigate("invoice");
+              }}
+              onSaveStatus={(message) => {
+                setSavingSale(false);
+                setSaleSaveMessage(message);
               }}
             />
           </div>
 
-          <div className={styles.invoiceArea} hidden={active !== "invoice"}>
+          <div ref={invoiceArea} tabIndex={-1} className={styles.invoiceArea} hidden={active !== "invoice"}>
+            {saleSaveMessage && <p role="status">{saleSaveMessage}</p>}
             <InvoicePreview
-              key={sale?.id || draftId}
+              key={sale ? `${sale.id}-${reviewCount}` : draftId}
               initialSale={sale}
-              initialSaveMessage={saleSaveMessage}
+              savingSale={savingSale}
               draftId={sale?.id || draftId}
               invoiceDate={today}
               bankAccount="795-169-806-0"

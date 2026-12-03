@@ -22,9 +22,9 @@ const commission: Omit<Line, "id"> = { description: "Commission", amount: "", ba
 import { profiles, type Developer } from "./vendors";
 const withholdingRates: WithholdingRate[] = [3, 15, 1, 0];
 
-export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, initialSaveMessage, onGoToCollections }: {
+export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections }: {
   initialSale?: SalesCopy;
-  initialSaveMessage?: string;
+  savingSale?: boolean;
   invoiceDate: string;
   draftId: string;
   bankAccount: string;
@@ -58,7 +58,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   const [saveState, setSaveState] = useState<{
     saleRef?: string; invoiceNo?: string; paymentInvoice?: string; message?: string;
     receiptDate?: string; cash?: string; charges?: string; receiptId?: string;
-  }>({ message: initialSale ? `${initialSaveMessage || "Sale saved."} Enter the invoice date, review, then approve to assign a number.` : undefined });
+  }>({ message: initialSale ? "Enter the invoice date, review, then approve to assign a number." : undefined });
   const [syncing, startSync] = useTransition();
   const invoiceNo = saveState.invoiceNo;
   const [billTo, setBillTo] = useState(initialSale?.billTo || "");
@@ -402,7 +402,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
             const id = nextId.current++;
             setLines((current) => [...current, { ...commission, id, description: "" }]);
           }}>Add line item</button>
-          {!invoiceNo && <button type="button" disabled={!developer || syncing} onClick={() => storeDraft()}>Save Draft</button>}
+          {!invoiceNo && <button type="button" disabled={!developer || syncing || savingSale} onClick={() => storeDraft()}>Save Draft</button>}
           <button type="button" disabled={!developer || syncing} onClick={printCurrent}>{invoiceNo ? "Print invoice / Save as PDF" : "Print draft / Save PDF"}</button>
         </div>
         {canSync && !invoiceNo && (
@@ -412,7 +412,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
                 onChange={(event) => setSaveState((state) => ({ ...state, saleRef: event.target.value }))} />
             </label>
             {(saleInput || developer === "sansiri") && <label><input type="checkbox" checked={taxConfirmed} onChange={e => confirmTax(e.target.checked)} />I approve the billing details, fee amounts, VAT and withholding shown on this invoice.</label>}
-            <button type="button" disabled={syncing || ((saleInput || developer === "sansiri") && !taxConfirmed) || !canPrint || !details.client.trim() ||
+            <button type="button" disabled={syncing || savingSale || ((saleInput || developer === "sansiri") && !taxConfirmed) || !canPrint || !details.client.trim() ||
               !details.reference.trim() || !details.unit.trim() || !details.address.trim() || !details.taxId.trim()}
               onClick={saveInvoice}>Save numbered invoice / Approve</button>
             <p>Approval assigns and saves the invoice number, locks the amounts and adds the taxes to Tax Summary.</p>
