@@ -19,7 +19,7 @@ const normalize = (value: string) => {
 };
 const knownProjects: Record<string, string[]> = { sansiri: ["Brisa Patong", "Canvaz Palette Cherngtalay"], origin: ["So Origin Bangtao Beach"], title: ["The Title Heritage Bang Tao"] };
 
-export function SaleInput({ onReview }: { onReview: (copy: SalesCopy) => void }) {
+export function SaleInput({ onReview }: { onReview: (copy: SalesCopy, saveMessage: string) => void }) {
   const [salesperson,setSalesperson]=useState("Amit Passi");
   const [projectCode,setProjectCode]=useState("");
   const [bonusType,setBonusType]=useState("Fixed");
@@ -110,13 +110,21 @@ export function SaleInput({ onReview }: { onReview: (copy: SalesCopy) => void })
       saleInput:{ asking,discount,transferDiscount,booking,allocation:Number(booking)>0?allocation:"",schedule:entered, tenure:get("tenure"),handover:get("handover"),developerAgent:get("developerAgent"),promotions:data.getAll("promotions").map(String),promotionNotes:get("promotionNotes"),cashback,currency:get("currency"),funder:get("funder"),evidence:get("evidence"),bookingStatus:get("bookingStatus") }
     };
     setBusy(true); setMessage("Saving sale and preparing the invoice…");
+    let saveTimeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      const saved = await saveToInvoiceHistory(copy);
+      const saved = await Promise.race([
+        saveToInvoiceHistory(copy),
+        new Promise<never>((_, reject) => {
+          saveTimeout = setTimeout(() => {
+            reject(new Error("Saving took too long. Your entries are still here. Retry to save the same draft."));
+          }, 25000);
+        }),
+      ]);
       setProjects(p => ({...p,[vendor]:Array.from(new Set([...(p[vendor] || []),project]))}));
       form.reset(); setVendor(""); setAsking(""); setDiscount(""); setTransferDiscount(""); setBooking(""); setAllocation(""); setSchedule(milestones()); setCashback("");setProjectCode("");setBonusType("Fixed");setSalesperson("Amit Passi");setStamp(undefined); request.current="";
-      setMessage(saved); onReview(copy);
+      setMessage(saved); onReview(copy, saved);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Keep this form open and retry."); }
-    finally { setBusy(false); }
+    finally { clearTimeout(saveTimeout); setBusy(false); }
   }
   return <section className={styles.financePanel}><h2>Sale Input</h2>
     <form ref={formRef} onSubmit={submit} onInvalid={()=>setMessage("Complete the highlighted required field before saving.")}><fieldset disabled={busy} className={styles.saleFields}>

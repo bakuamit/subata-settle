@@ -22,8 +22,9 @@ const commission: Omit<Line, "id"> = { description: "Commission", amount: "", ba
 import { profiles, type Developer } from "./vendors";
 const withholdingRates: WithholdingRate[] = [3, 15, 1, 0];
 
-export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, onGoToCollections }: {
+export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, initialSaveMessage, onGoToCollections }: {
   initialSale?: SalesCopy;
+  initialSaveMessage?: string;
   invoiceDate: string;
   draftId: string;
   bankAccount: string;
@@ -57,7 +58,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   const [saveState, setSaveState] = useState<{
     saleRef?: string; invoiceNo?: string; paymentInvoice?: string; message?: string;
     receiptDate?: string; cash?: string; charges?: string; receiptId?: string;
-  }>({ message: initialSale ? "Sale saved. Commission, incentive and bonuses were copied from Sale Input. Enter the invoice date, review, then approve to assign a number." : undefined });
+  }>({ message: initialSale ? `${initialSaveMessage || "Sale saved."} Enter the invoice date, review, then approve to assign a number.` : undefined });
   const [syncing, startSync] = useTransition();
   const invoiceNo = saveState.invoiceNo;
   const [billTo, setBillTo] = useState(initialSale?.billTo || "");

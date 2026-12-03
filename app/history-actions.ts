@@ -107,7 +107,7 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
           .update([sale.details.reference, sale.details.unit].map((x) => x.trim().toLowerCase()).join("|"))
           .digest("hex")
       : "";
-  const result = await books(approve ? "approve" : "save", {
+  const payload = {
     id: copy.id,
     copy: record,
     source: sale?.saleInput ? seal({ ...copy, stamp: undefined }, key) : undefined,
@@ -123,7 +123,16 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
     ...(copy.series === "prosper"
       ? { periodStart: copy.period.start, periodEnd: copy.period.end, receivedOn: copy.receivedOn }
       : {}),
+  };
+  const result = await books(approve ? "approve" : "save", payload).catch((error: unknown) => {
+    if (approve || !sale?.saleInput || !(error instanceof Error) ||
+        !["Invoice storage is unavailable.", "Invoice storage did not confirm the request. Retry this same draft safely."].includes(error.message)) {
+      throw error;
+    }
+    // The encrypted draft can still be reviewed and retried under the same ID.
+    return null;
   });
+  if (!result) return { record, shared: false, invoiceNo: undefined };
   if (result.error || (!result.ok && !result.invoiceNo)) {
     throw Error(result.error || "Storage did not confirm the save.");
   }

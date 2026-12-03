@@ -121,6 +121,7 @@ export function FinanceWorkspace({
   const [expFilter, setExpFilter] = useState<"All" | ExpensePayer>("All");
   const [collectionView, setCollectionView] = useState<CollectionView>("payment");
   const [sale, setSale] = useState<SalesCopy>();
+  const [saleSaveMessage, setSaleSaveMessage] = useState("");
   const [records, setRecords] = useState<FinanceRecord[]>([]);
   const [master, setMaster] = useState<MasterLedger>();
   const [taxData, setTaxData] = useState<TaxData>();
@@ -574,8 +575,9 @@ export function FinanceWorkspace({
 
           <div hidden={active !== "input"}>
             <SaleInput
-              onReview={(copy) => {
+              onReview={(copy, saveMessage) => {
                 setSale(copy);
+                setSaleSaveMessage(saveMessage);
                 navigate("invoice");
               }}
             />
@@ -585,6 +587,7 @@ export function FinanceWorkspace({
             <InvoicePreview
               key={sale?.id || draftId}
               initialSale={sale}
+              initialSaveMessage={saleSaveMessage}
               draftId={sale?.id || draftId}
               invoiceDate={today}
               bankAccount="795-169-806-0"
