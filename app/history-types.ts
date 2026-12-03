@@ -28,7 +28,12 @@ export type SalesCopy = InvoiceIdentity & {
   saleInput?: {
     asking: string; discount: string; transferDiscount?: string; booking: string; allocation: string; tenure: string;
     handover: string; developerAgent: string; promotions: string[]; promotionNotes: string;
-    schedule: { isTransfer?: boolean; label: string; percent: string; date: string; quoted: string }[];
+    discountPercent?: string;
+    bookingDifference?: string;
+    schedule: {
+      isTransfer?: boolean; label: string; percent: string; date: string;
+      quoted?: string; applyBookingDifference?: boolean; paymentDifference?: string;
+    }[];
     cashback: string; currency: string; funder: string; evidence: string; bookingStatus: string;
   };
   bonusType?: string;

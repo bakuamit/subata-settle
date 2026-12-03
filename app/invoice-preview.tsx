@@ -15,7 +15,7 @@ import { formatInvoiceDate } from "./invoice-format";
 import { backupInvoiceToSalesMaster, syncInvoice, syncReceipt } from "./sheets-sync";
 import { InvoiceHistoryPanel, saveToInvoiceHistory } from "./invoice-history-panel";
 import type { EditableInvoice, InvoiceDetails, InvoiceLine as Line, ProsperCopy, SalesCopy } from "./history-types";
-import { cents, instalmentDue } from "./sale-pricing";
+import { cents, paymentSchedule } from "./sale-pricing";
 import styles from "./preview.module.css";
 
 const commission: Omit<Line, "id"> = { description: "Commission", amount: "", basis: "inclusive", method: "percentage" };
@@ -68,6 +68,11 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   const [customPriceText, setCustomPriceText] = useState(initialSale?.customPriceText || "");
   const [withholding, setWithholding] = useState<WithholdingRate>(initialSale?.withholding ?? 3);
   const [lines, setLines] = useState<Line[]>(initialSale?.lines || [{ ...commission, id: 0 }]);
+  const salePayments = saleInput ? paymentSchedule(
+    cents(sellingPriceText), saleInput.schedule, saleInput.booking, saleInput.allocation,
+    saleInput.transferDiscount || "", saleInput.bookingDifference,
+  ) : [];
+  const finalPaymentBalance = salePayments.at(-1)?.carry || 0;
   const sellingPrice = parseAmount(sellingPriceText);
   const customPrice = parseAmount(customPriceText);
   const profile = developer ? profiles[developer] : null;
@@ -281,10 +286,15 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
       <section className={styles.editor}>
         <h1>Subata Settle</h1>
         {saleInput && <details><summary>Sale details and payment schedule</summary>
-          <p>Asking price ฿{saleInput.asking} · Initial discount ฿{saleInput.discount || "0"} · SPA ฿{sellingPriceText}</p>
+          <p>Asking price ฿{saleInput.asking} · Initial discount {saleInput.discountPercent && <>{saleInput.discountPercent}% · </>}฿{saleInput.discount || "0"} · SPA ฿{sellingPriceText}</p>
           {Number(saleInput.transferDiscount) > 0 && <p>Transfer discount at handover ฿{Number(saleInput.transferDiscount).toLocaleString("en-GB")} · Buyer price after both discounts ฿{((cents(sellingPriceText) - cents(saleInput.transferDiscount || ""))/100).toLocaleString("en-GB")}</p>}
-          {Number(saleInput.booking)>0 && <p>Booking ฿{saleInput.booking} · {saleInput.allocation==="Contract"?"Credited to contract":"Applied to handover expenses"} · {saleInput.bookingStatus}</p>}
-          {saleInput.schedule.map((row,i)=><p key={i}>{row.label} · {row.percent}% · {row.date || "Date pending"} · THB {(instalmentDue(cents(sellingPriceText), row.percent, i===0 && saleInput.allocation==="Contract" ? cents(saleInput.booking) : 0, row.isTransfer ? cents(saleInput.transferDiscount || "") : 0)/100).toLocaleString("en-GB")}</p>)}
+          {Number(saleInput.booking) > 0 && <p>Booking ฿{saleInput.booking} · {saleInput.allocation === "Contract" ? "Credited to contract" : saleInput.allocation === "Transfer" ? "Credited at transfer" : "Applied to handover expenses"} · {saleInput.bookingStatus}</p>}
+          {saleInput.schedule.map((row, index) => <p key={index}>
+            {row.label} · {row.percent}% · {row.date || "Date pending"} · Due THB {(salePayments[index].due / 100).toLocaleString("en-GB")}
+            {row.applyBookingDifference && <> · Booking difference THB {saleInput.bookingDifference}</>}
+            {Number(row.paymentDifference) !== 0 && row.paymentDifference && <> · Payment difference THB {row.paymentDifference}</>}
+          </p>)}
+          {finalPaymentBalance !== 0 && <p>{finalPaymentBalance > 0 ? "Shortfall after final instalment" : "Unapplied credit after final instalment"} · THB {(Math.abs(finalPaymentBalance) / 100).toLocaleString("en-GB")}</p>}
           <p>{[saleInput.tenure,saleInput.handover && "Handover "+saleInput.handover,saleInput.developerAgent && "Developer agent "+saleInput.developerAgent].filter(Boolean).join(" · ")}</p>
           <p>{[...saleInput.promotions,saleInput.promotionNotes].filter(Boolean).join(" · ")}</p>
           {Number(saleInput.cashback)>0 && <p>Cashback {saleInput.currency} {saleInput.cashback} · {saleInput.funder}</p>}

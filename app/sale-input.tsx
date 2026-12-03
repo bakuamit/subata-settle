@@ -7,11 +7,11 @@ import { profiles, type Developer } from "./vendors";
 import type { SalesCopy } from "./history-types";
 import { Salesperson } from "./salesperson";
 import { DirectorStamp } from "./stamp";
-import { cents, instalmentDue } from "./sale-pricing";
+import { cents, fixedDiscount, paymentSchedule } from "./sale-pricing";
 import styles from "./preview.module.css";
 
 const promotions = ["Home essentials", "Furniture package", "RFH package", "Home appliances", "Concierge / welcome experience", "Long-stay visa processing"];
-const milestones = () => ["Contract", "Down payment", "Transfer"].map(label => ({ label, isTransfer: label === "Transfer", percent: "", date: "", quoted: "" }));
+const milestones = () => ["Contract", "Down payment", "Transfer"].map(label => ({ label, isTransfer: label === "Transfer", percent: "", date: "", paymentDifference: "" }));
 const amount = (value: number) => value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
 const normalize = (value: string) => {
   const name = value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -31,8 +31,11 @@ export function SaleInput({ onReview, onSaveStatus }: {
   const [projects, setProjects] = useState(knownProjects);
   const [asking, setAsking] = useState("");
   const [discount, setDiscount] = useState("");
+  const [discountMode, setDiscountMode] = useState<"fixed" | "percent">("fixed");
   const [transferDiscount, setTransferDiscount] = useState("");
   const [booking, setBooking] = useState("");
+  const [bookingDifference, setBookingDifference] = useState("");
+  const [bookingExcessTarget, setBookingExcessTarget] = useState("Next");
   const [allocation, setAllocation] = useState("");
   const [schedule, setSchedule] = useState(milestones);
   const [cashback, setCashback] = useState("");
@@ -64,10 +67,20 @@ export function SaleInput({ onReview, onSaveStatus }: {
     document.body.setAttribute("data-print-sale","true");
     requestAnimationFrame(()=>requestAnimationFrame(()=>window.print()));
   }
-  const net = cents(asking) - cents(discount);
-  const credit = Number(booking) > 0 && allocation === "Contract" ? cents(booking) : 0;
+  const discountAmount = fixedDiscount(asking, discount, discountMode);
+  const net = cents(asking) - discountAmount;
   const transferCredit = cents(transferDiscount);
-  const due = (i: number) => instalmentDue(net, schedule[i].percent, i === 0 ? credit : 0, schedule[i].isTransfer ? transferCredit : 0);
+  const bookingAdjustment = Number(booking) > 0 ? bookingDifference : "";
+  const bookingTarget = Number(bookingAdjustment) < 0 && bookingExcessTarget !== "Next"
+    ? bookingExcessTarget === "Transfer" ? schedule.findIndex(row => row.isTransfer) : 1
+    : schedule.findIndex(row => Boolean(row.percent));
+  const rows = schedule.map((row, index) => ({
+    ...row,
+    applyBookingDifference: Boolean(Number(bookingAdjustment)) && index === bookingTarget,
+  }));
+  const payments = paymentSchedule(net, rows, booking, allocation, transferDiscount, bookingAdjustment);
+  const due = (index: number) => payments[index].due;
+  const closingBalance = payments.at(-1)?.carry || 0;
   useEffect(() => {
     openEditableInvoices(savedOnDevice().slice(0, 20), false).then(({ records }) => {
       const result = Object.fromEntries(Object.entries(knownProjects).map(([k,v]) => [k,[...v]]));
@@ -89,17 +102,19 @@ export function SaleInput({ onReview, onSaveStatus }: {
     const get = (key: string) => String(data.get(key) || "").trim();
     if (!get("project") || !get("buyer") || !get("unit") || net <= 0) return setMessage("Enter a buyer, project, unit and positive net price.");
     if (transferCredit > net) return setMessage("The transfer discount exceeds the SPA price.");
-    const entered = schedule.filter(row => row.percent || row.date || row.quoted);
-    if (entered.length || credit) {
-      if (entered.some(row => !Number(row.percent) || !row.label.trim()) || entered.reduce((sum,row) => sum + cents(row.percent),0) !== 10000)
+    const entered = rows.filter(row => row.percent || row.date || row.paymentDifference);
+    const bookingAppliedToPrice = Number(booking) > 0 && (allocation === "Contract" || allocation === "Transfer");
+    if (entered.length || bookingAppliedToPrice || transferCredit || Number(bookingAdjustment)) {
+      if (entered.some(row => !Number(row.percent) || !row.label.trim()) || entered.reduce((sum, row) => sum + cents(row.percent), 0) !== 10000)
         return setMessage("Enter a name and percentage for each scheduled payment. The percentages must total 100%.");
-      if (transferCredit && !entered.some(row => row.isTransfer)) return setMessage("Enter the transfer payment percentage to apply the handover discount.");
-      if (entered.some(row => row.isTransfer && transferCredit && instalmentDue(net, row.percent, 0, transferCredit) < 0)) return setMessage("The transfer discount exceeds the scheduled transfer payment.");
-      if ((credit && !schedule[0].percent) || schedule.some((row,i) => due(i) < 0 || (row.quoted && cents(row.quoted) !== due(i) &&
-          !(row.isTransfer && cents(row.quoted) === due(i)+transferCredit))))
-        return setMessage("Check the quoted balances. The transfer quote can be the SPA amount before the transfer discount or the net amount due shown below it.");
-      if (schedule.reduce((sum,_,i) => sum + due(i), credit + transferCredit) !== net)
-        return setMessage("The rounded instalments must add up to the SPA price including any booking credit and transfer discount.");
+      if (bookingAppliedToPrice && allocation === "Contract" && !rows[0].percent)
+        return setMessage("Enter the contract payment percentage to apply the booking credit.");
+      if ((transferCredit || (bookingAppliedToPrice && allocation === "Transfer")) && !entered.some(row => row.isTransfer))
+        return setMessage("Enter the transfer payment percentage to apply the transfer discount or booking credit.");
+      if (Number(bookingAdjustment) && !entered.some(row => row.applyBookingDifference))
+        return setMessage("Enter a payment percentage for the instalment receiving the booking difference.");
+      if (payments.some(payment => payment.scheduled < 0))
+        return setMessage("The booking credit and any transfer discount exceed the scheduled payment.");
     }
     const project = projects[vendor]?.find(p => normalize(p) === normalize(get("project"))) || get("project");
     const id = request.current ||= crypto.randomUUID();
@@ -110,7 +125,7 @@ export function SaleInput({ onReview, onSaveStatus }: {
       subAgent:!["Amit Passi","Aneesh Passi"].includes(salesperson)?{name:salesperson,phone:get("subPhone"),email:get("subEmail"),taxId:get("subTaxId"),fee:get("subFee"),wht:get("subWht"),method:get("subMethod"),notes:get("subNotes")}:undefined,
       sansiriTerms:vendor === "sansiri", priceBasis:vendor === "sansiri" ? "custom" : "selling", sellingPriceText:(net/100).toFixed(2), customPriceText:vendor === "sansiri" ? ((net-transferCredit)/100).toFixed(2) : "", withholding:3,
       lines:[["Commission","commission"],["Incentive","incentive"],["Cash bonus","cashBonus"]].flatMap(([description,key],i) => get(key) ? [{ id:i, description, method:i<2?"percentage" as const:"fixed" as const, amount:get(key), basis:"inclusive" as const }] : []),
-      saleInput:{ asking,discount,transferDiscount,booking,allocation:Number(booking)>0?allocation:"",schedule:entered, tenure:get("tenure"),handover:get("handover"),developerAgent:get("developerAgent"),promotions:data.getAll("promotions").map(String),promotionNotes:get("promotionNotes"),cashback,currency:get("currency"),funder:get("funder"),evidence:get("evidence"),bookingStatus:get("bookingStatus") }
+      saleInput:{ asking,discount:(discountAmount/100).toFixed(2),discountPercent:discountMode === "percent" ? discount : undefined,transferDiscount,booking,bookingDifference:bookingAdjustment,allocation:Number(booking)>0?allocation:"",schedule:entered, tenure:get("tenure"),handover:get("handover"),developerAgent:get("developerAgent"),promotions:data.getAll("promotions").map(String),promotionNotes:get("promotionNotes"),cashback,currency:get("currency"),funder:get("funder"),evidence:get("evidence"),bookingStatus:get("bookingStatus") }
     };
     setBusy(true);
     setMessage("Saving sale draft…");
@@ -118,7 +133,7 @@ export function SaleInput({ onReview, onSaveStatus }: {
     try {
       const saved = await saveToInvoiceHistory(copy);
       setProjects(p => ({...p,[vendor]:Array.from(new Set([...(p[vendor] || []),project]))}));
-      form.reset(); setVendor(""); setAsking(""); setDiscount(""); setTransferDiscount(""); setBooking(""); setAllocation(""); setSchedule(milestones()); setCashback("");setProjectCode("");setBonusType("Fixed");setSalesperson("Amit Passi");setStamp(undefined); request.current="";
+      form.reset(); setVendor(""); setAsking(""); setDiscount(""); setDiscountMode("fixed"); setTransferDiscount(""); setBooking(""); setBookingDifference(""); setBookingExcessTarget("Next"); setAllocation(""); setSchedule(milestones()); setCashback("");setProjectCode("");setBonusType("Fixed");setSalesperson("Amit Passi");setStamp(undefined); request.current="";
       setMessage(saved);
       onSaveStatus(saved);
     } catch (error) {
@@ -142,7 +157,12 @@ export function SaleInput({ onReview, onSaveStatus }: {
         <label>Expected handover month<input name="handover" type="month"/></label>
       </div><h3>Price and fees</h3><div className={styles.financeForm}>
         <label>Asking price (THB)<input required type="number" min=".01" max="999999999999" step=".01" value={asking} onChange={e=>setAsking(e.target.value)}/></label>
-        <label>Initial discount (THB)<input type="number" min="0" step=".01" placeholder="0" value={discount} onChange={e=>setDiscount(e.target.value)}/></label>
+        <label>Initial discount type<select value={discountMode} onChange={event => {
+          setDiscountMode(event.target.value === "percent" ? "percent" : "fixed");
+          setDiscount("");
+        }}><option value="fixed">Fixed amount</option><option value="percent">Percentage</option></select></label>
+        <label>Initial discount ({discountMode === "percent" ? "%" : "THB"})<input type="number" min="0" max={discountMode === "percent" ? "100" : asking || undefined} step=".01" placeholder="0" value={discount} onChange={event => setDiscount(event.target.value)}/></label>
+        {discountMode === "percent" && asking && <label>Discount amount<output>THB {amount(discountAmount / 100)}</output></label>}
         <label>SPA price after initial discount<output>{asking ? amount(net/100)+" THB":"—"}</output></label>
         <label>Transfer discount at handover (THB)<input type="number" min="0" step=".01" placeholder="0" value={transferDiscount} onChange={e=>setTransferDiscount(e.target.value)}/></label>
         {(transferCredit > 0 || vendor === "sansiri") && asking && <label>{vendor === "sansiri" ? "Sansiri commission base after both discounts" : "Buyer price after both discounts"}<output>{amount((net-transferCredit)/100)} THB</output></label>}
@@ -152,16 +172,22 @@ export function SaleInput({ onReview, onSaveStatus }: {
       {bonusType==="Special" && <label>Special bonus reason<textarea name="bonusNote" required maxLength={600}/></label>}
       <h3>Booking and instalments</h3><div className={styles.financeForm}>
         <label>Booking fee (THB)<input type="number" min="0" step=".01" value={booking} onChange={e=>setBooking(e.target.value)}/></label>
-        {Number(booking)>0 && <><label>How is the booking fee used?<select required value={allocation} onChange={e=>setAllocation(e.target.value)}><option value="">Choose allocation</option><option value="Contract">Credit the first contract payment</option><option value="Expenses">Offset expenses at handover</option></select></label><label>Booking payment status<select name="bookingStatus"><option>Unconfirmed</option><option>Transfer initiated</option><option>Developer confirmed receipt</option></select></label></>}
+        {Number(booking)>0 && <><label>How is the booking fee used?<select required value={allocation} onChange={e=>setAllocation(e.target.value)}><option value="">Choose allocation</option><option value="Contract">Credit the first contract payment</option><option value="Expenses">Offset expenses at handover</option><option value="Transfer">Offset at transfer</option></select></label><label>Booking payment status<select name="bookingStatus"><option>Unconfirmed</option><option>Transfer initiated</option><option>Developer confirmed receipt</option></select></label></>}
       </div>
+      {Number(booking) > 0 && <div className={styles.financeForm}>
+        <label>Booking payment difference (THB)<input type="number" min={-999999999999} max={999999999999} step=".01" value={bookingDifference} onChange={event => setBookingDifference(event.target.value)}/></label>
+        {Number(bookingDifference) < 0 && <label>Apply booking excess to<select value={bookingExcessTarget} onChange={event => setBookingExcessTarget(event.target.value)}><option value="Next">Next instalment</option><option value="Down payment">Down payment</option><option value="Transfer">Transfer</option></select></label>}
+      </div>}
+      <p>Enter a positive amount for a shortfall or a negative amount for an excess. Compare what the developer received in THB with the adjusted amount due. Each difference carries to the next instalment.</p>
       {schedule.map((row,i)=><div className={styles.financeForm} key={i}>
         <label>Milestone<input value={row.label} readOnly={i===0 || row.isTransfer} maxLength={80} onChange={e=>changeRow(i,"label",e.target.value)}/></label>
         <label>Share (%)<input type="number" min="0.01" max="100" step=".01" value={row.percent} onChange={e=>changeRow(i,"percent",e.target.value)}/></label>
         <label>Tentative due date<input type="date" value={row.date} onChange={e=>changeRow(i,"date",e.target.value)}/></label>
-        <label>Quoted balance (optional)<input type="number" min="0" step=".01" value={row.quoted} onChange={e=>changeRow(i,"quoted",e.target.value)}/></label>
-        <output>{row.percent && asking ? "Due THB "+amount(due(i)/100):""}{row.isTransfer && transferCredit>0 && row.percent && <> · SPA transfer THB {amount((due(i)+transferCredit)/100)} less discount THB {amount(transferCredit/100)}</>}</output>
+        <label>Payment difference (THB)<input type="number" min={-999999999999} max={999999999999} step=".01" value={row.paymentDifference} onChange={event => changeRow(i,"paymentDifference",event.target.value)}/></label>
+        {row.percent && asking && <output>Scheduled THB {amount(payments[i].scheduled / 100)} · Adjusted due THB {amount(due(i) / 100)}</output>}
       </div>)}
-      <button type="button" onClick={()=>setSchedule(rows => [...rows.slice(0,-1),{label:"",isTransfer:false,percent:"",date:"",quoted:""},rows[rows.length-1]])}>Add instalment</button>
+      {closingBalance !== 0 && <p>{closingBalance > 0 ? "Shortfall after final instalment" : "Unapplied credit after final instalment"} · THB {amount(Math.abs(closingBalance) / 100)}</p>}
+      <button type="button" onClick={()=>setSchedule(rows => [...rows.slice(0,-1),{label:"",isTransfer:false,percent:"",date:"",paymentDifference:""},rows[rows.length-1]])}>Add instalment</button>
       <details><summary>Promotions and package details</summary><fieldset className={styles.perks}><legend>Included in this sale</legend>{promotions.map(p=><label key={p}><input type="checkbox" name="promotions" value={p}/>{p}</label>)}</fieldset>
         <label>Package contents, duration or eligibility<input name="promotionNotes" maxLength={1800} placeholder="e.g. One year of concierge service, visa processing for FQ buyers"/></label></details>
       <details><summary>Agents, cashback and evidence</summary><div className={styles.financeForm}>
