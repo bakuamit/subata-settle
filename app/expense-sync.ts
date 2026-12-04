@@ -176,3 +176,19 @@ export async function submitExpense(expense: {
   if (!(await hasExpenseAccess())) return { error: "Session locked. Enter team PIN." };
   return callFinanceMaster({ action: "addExpense", expense });
 }
+
+export async function uploadProsperSlip(slip: {
+  invoiceNo?: string;
+  date: string;
+  periodStart: string;
+  periodEnd: string;
+  bankReference?: string;
+  fileBase64: string;
+  fileName: string;
+  fileMime: string;
+}): Promise<{ ok?: boolean; evidenceUrl?: string; fileName?: string; error?: string }> {
+  if (!(await hasSettleAccess())) return { error: "Unlock Subata Settle before uploading to Google Drive." };
+  if (!slip.fileBase64 || !slip.fileMime) return { error: "Attach a payment screenshot first." };
+  return callFinanceMaster({ action: "uploadProsperSlip", slip });
+}
+

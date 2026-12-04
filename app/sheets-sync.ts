@@ -28,6 +28,8 @@ export type InvoiceSync = {
   net: number;
   periodStart?: string;
   periodEnd?: string;
+  bankReference?: string;
+  evidenceUrl?: string;
   snapshot: string;
 };
 

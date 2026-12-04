@@ -172,16 +172,25 @@ function settleBooks(p) {
       return { error: "This Prosper period already has an approved invoice." };
     }
 
-    const prefix = "INV-" + date.slice(0, 7) + (p.series === "prosper" ? (Number(date.slice(8)) > 15 ? "B" : "A") : "");
+    let number;
     const used = rows.map((x) => x.number).filter(Boolean);
-    const n =
-      Math.max(
-        0,
-        ...used
-          .filter((x) => x.startsWith(prefix) && /^\d+$/.test(x.slice(prefix.length)))
-          .map((x) => Number(x.slice(prefix.length)))
-      ) + 1;
-    let number = prefix + String(n).padStart(3, "0");
+    if (p.series === "prosper") {
+      const isSecondHalf = Number(date.slice(8, 10)) > 15;
+      number = "INV-" + date.slice(0, 7) + (isSecondHalf ? "B-002" : "A-001");
+      if (rows.some((x) => !x.deleted && x.number === number)) {
+        return { error: "Invoice " + number + " already exists for this Prosper period." };
+      }
+    } else {
+      const prefix = "INV-" + date.slice(0, 7);
+      const n =
+        Math.max(
+          0,
+          ...used
+            .filter((x) => x.startsWith(prefix) && /^\d+$/.test(x.slice(prefix.length)))
+            .map((x) => Number(x.slice(prefix.length)))
+        ) + 1;
+      number = prefix + String(n).padStart(3, "0");
+    }
 
     if (p.series === "sales") {
       if (!/^[A-Z]{3}$/.test(p.projectCode || "") || !/^[A-Za-z0-9-]+$/.test(p.unit || "")) {
@@ -209,7 +218,12 @@ function settleBooks(p) {
       periodStart: p.periodStart,
       periodEnd: p.periodEnd,
     });
-    if (p.receivedOn) r.payments.push({ id: "prosper-" + p.id, date: p.receivedOn, amount: p.net, ref: r.number });
+    if (p.receivedOn) {
+      const payment = { id: "prosper-" + p.id, date: p.receivedOn, amount: p.net, ref: r.number };
+      if (p.bankReference) payment.bankReference = String(p.bankReference).slice(0, 100);
+      if (p.evidenceUrl) payment.evidenceUrl = String(p.evidenceUrl).slice(0, 500);
+      r.payments.push(payment);
+    }
   }
 
   const data = JSON.stringify(r);

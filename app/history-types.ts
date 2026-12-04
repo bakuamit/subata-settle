@@ -58,6 +58,8 @@ export type ProsperCopy = InvoiceIdentity & {
   period: { start: string; end: string };
   amountText: string;
   basis: ProsperAmountBasis;
+  bankReference?: string;
+  evidenceUrl?: string;
 };
 export type InvoiceCopy = SalesCopy | ProsperCopy;
 export type EditableInvoice = InvoiceCopy & { savedAt: number };

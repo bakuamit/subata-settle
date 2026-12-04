@@ -121,7 +121,13 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
     wht: totals.withholding.toString(),
     net: totals.net.toString(),
     ...(copy.series === "prosper"
-      ? { periodStart: copy.period.start, periodEnd: copy.period.end, receivedOn: copy.receivedOn }
+      ? {
+          periodStart: copy.period.start,
+          periodEnd: copy.period.end,
+          receivedOn: copy.receivedOn,
+          bankReference: copy.bankReference,
+          evidenceUrl: copy.evidenceUrl,
+        }
       : {}),
   };
   const result = await books(approve ? "approve" : "save", payload).catch((error: unknown) => {

@@ -7,6 +7,8 @@
 // Deploy as Web app: Execute as Me, Who has access: Anyone.
 
 const FINANCE_MASTER_ID = "1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k";
+const DEFAULT_EXPENSE_RECEIPTS_FOLDER_ID = "1TuNM1JAnnGCMWNyWqg5o5uaQS0r8Gx7e";
+const DEFAULT_PROSPER_SLIPS_FOLDER_ID = "1KTAVHXe56BQHjWRjlXsAyCP2KVX6UnIa";
 
 const ENTRY_SHEETS = {
   Amit: "12 Amit Entry",
@@ -26,6 +28,7 @@ function doPost(e) {
       return jsonOut({ error: "Finance Master Ledger is busy. Please retry." });
     }
     try {
+      if (payload.action === "uploadProsperSlip") return jsonOut(uploadProsperSlip(payload.slip || {}));
       const ss = SpreadsheetApp.openById(FINANCE_MASTER_ID);
       if (payload.action === "meta") return jsonOut(readMeta(ss));
       if (payload.action === "addExpense") return jsonOut(addExpense(ss, payload.expense || {}));
@@ -139,15 +142,48 @@ function readMeta(ss) {
 }
 
 function getReceiptsFolder() {
-  const configuredId = PropertiesService.getScriptProperties().getProperty("EXPENSE_RECEIPTS_FOLDER_ID");
+  const configuredId = PropertiesService.getScriptProperties().getProperty("EXPENSE_RECEIPTS_FOLDER_ID") || DEFAULT_EXPENSE_RECEIPTS_FOLDER_ID;
   if (configuredId) {
     try {
       return DriveApp.getFolderById(configuredId);
-    } catch (_) { }
+    } catch (_) {}
   }
   const existing = DriveApp.getFoldersByName("Subata Settle Expense Receipts");
   if (existing.hasNext()) return existing.next();
   return DriveApp.createFolder("Subata Settle Expense Receipts");
+}
+
+function getProsperSlipsFolder() {
+  const configuredId = PropertiesService.getScriptProperties().getProperty("PROSPER_SLIPS_FOLDER_ID") || DEFAULT_PROSPER_SLIPS_FOLDER_ID;
+  if (configuredId) {
+    try {
+      return DriveApp.getFolderById(configuredId);
+    } catch (_) {}
+  }
+  const existing = DriveApp.getFoldersByName("Prosper Payment Slips");
+  if (existing.hasNext()) return existing.next();
+  return DriveApp.createFolder("Prosper Payment Slips");
+}
+
+function uploadProsperSlip(slip) {
+  const base64 = String(slip.fileBase64 || "").trim();
+  const mime = String(slip.fileMime || "image/jpeg").trim();
+  if (!base64) return { error: "Missing payment slip image." };
+  const allowedMimes = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/tiff"];
+  if (allowedMimes.indexOf(mime.toLowerCase()) === -1) return { error: "Unsupported image format." };
+
+  const bytes = Utilities.base64Decode(base64);
+  const ext = mime === "image/png" ? ".png" : mime === "image/webp" ? ".webp" : ".jpg";
+  const parts = [
+    String(slip.invoiceNo || "Prosper").trim(),
+    String(slip.date || "").trim(),
+    String(slip.bankReference || "").trim(),
+  ].filter(Boolean);
+  const safeName = (parts.join("_") || "prosper-payment-slip").replace(/[^A-Za-z0-9._-]/g, "_") + ext;
+  const blob = Utilities.newBlob(bytes, mime, safeName);
+  const folder = getProsperSlipsFolder();
+  const file = folder.createFile(blob);
+  return { ok: true, evidenceUrl: file.getUrl(), fileName: safeName };
 }
 
 function addExpense(ss, exp) {

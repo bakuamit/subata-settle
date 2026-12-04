@@ -12,7 +12,7 @@ export type BookRow = {
   vat?: string;
   wht?: string;
   net?: string;
-  payments: { id: string; ref: string; amount: string; date: string }[];
+  payments: { id: string; ref: string; amount: string; date: string; bankReference?: string; evidenceUrl?: string }[];
 };
 
 export type BookStorage = {

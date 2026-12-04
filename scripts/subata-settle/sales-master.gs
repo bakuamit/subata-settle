@@ -65,9 +65,12 @@ function settleIssue(master, invoice) {
   const month = date.slice(0, 7);
   const sameMonth = records.filter(row => row[2] === invoice.series && row[3] === month);
   const sequence = Math.max(0, ...sameMonth.map(row => Number(row[4]) || 0)) + 1;
-  const half = isProsper ? (Number(date.slice(8, 10)) > 15 ? "B" : "A") : "";
+  const secondHalf = isProsper && Number(date.slice(8, 10)) > 15;
+  const fallbackNo = isProsper
+    ? "INV-" + month + (secondHalf ? "B-002" : "A-001")
+    : "INV-" + month + String(sequence).padStart(3, "0");
   // Preserve the exact invoice number assigned by invoice-books.gs when provided
-  const invoiceNo = invoice.invoiceNo ? String(invoice.invoiceNo).trim() : ("INV-" + month + half + String(sequence).padStart(3, "0"));
+  const invoiceNo = invoice.invoiceNo ? String(invoice.invoiceNo).trim() : fallbackNo;
 
   const requests = [];
   let saleRef = invoice.saleRef || "";

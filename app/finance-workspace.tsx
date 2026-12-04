@@ -120,6 +120,8 @@ export function FinanceWorkspace({
   const [expStatus, setExpStatus] = useState("");
   const [expFilter, setExpFilter] = useState<"All" | ExpensePayer>("All");
   const [collectionView, setCollectionView] = useState<CollectionView>("payment");
+  const [invoiceMode, setInvoiceMode] = useState<"sales" | "prosper">("sales");
+  const [invoiceModeSignal, setInvoiceModeSignal] = useState(0);
   const [sale, setSale] = useState<SalesCopy>();
   const [saleSaveMessage, setSaleSaveMessage] = useState("");
   const [savingSale, setSavingSale] = useState(false);
@@ -169,7 +171,8 @@ export function FinanceWorkspace({
                 date: p.date,
                 reference: r.number.toUpperCase(),
                 amount: p.amount,
-                bankReference: p.id.replace(/^payment:/, ""),
+                bankReference: p.bankReference || p.id.replace(/^payment:/, ""),
+                evidenceUrl: p.evidenceUrl,
               });
             }
           }
@@ -446,7 +449,24 @@ export function FinanceWorkspace({
                   <button type="button" className={styles.primaryBtn} onClick={() => navigate("input")}>
                     + New Sale
                   </button>
-                  <button type="button" onClick={() => navigate("invoice")}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInvoiceMode("prosper");
+                      setInvoiceModeSignal((n) => n + 1);
+                      navigate("invoice");
+                    }}
+                  >
+                    + Prosper Payout
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInvoiceMode("sales");
+                      setInvoiceModeSignal((n) => n + 1);
+                      navigate("invoice");
+                    }}
+                  >
                     Draft Invoice
                   </button>
                   <button
@@ -583,6 +603,7 @@ export function FinanceWorkspace({
             <SaleInput
               onReview={(copy) => {
                 setSale(copy);
+                setInvoiceMode("sales");
                 setReviewCount(count => count + 1);
                 setSavingSale(true);
                 setSaleSaveMessage("Saving sale draft…");
@@ -607,6 +628,8 @@ export function FinanceWorkspace({
               prosperBankAccount="877-7-54176-7"
               canSync={canSync}
               onGoToCollections={jumpToPayment}
+              initialMode={invoiceMode}
+              modeSignal={invoiceModeSignal}
             />
           </div>
 
@@ -703,6 +726,13 @@ export function FinanceWorkspace({
                                     alt="Saved bank transaction screenshot"
                                     className={styles.bankEvidence}
                                   />
+                                )}
+                                {item.evidenceUrl && (
+                                  <p className={styles.slipDriveLink}>
+                                    <a href={item.evidenceUrl} target="_blank" rel="noreferrer">
+                                      Open payment slip in Google Drive ↗
+                                    </a>
+                                  </p>
                                 )}
                                 <div className={styles.actions} style={{ marginTop: "0.5rem" }}>
                                   {canSync && (

@@ -779,6 +779,52 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   color: #183728;
 }
 .bankEvidence { display: block; max-width: 100%; max-height: 24rem; margin: 0.55rem 0; }
+.slipDropzone {
+  border: 1.5px dashed #9fb3a5;
+  border-radius: 0.65rem;
+  background: #f6f9f6;
+  padding: 0.9rem 1rem;
+  margin-block: 0.85rem 1rem;
+  transition: border-color 160ms, background-color 160ms;
+}
+.slipDropzoneActive {
+  border-color: #214c39;
+  background: #e9f3ec;
+}
+.slipDropHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.slipDropHeader strong { color: #183728; }
+.slipDropHeader .actions { margin: 0; }
+.slipScanOk {
+  background: #e3f2e8;
+  color: #165934;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.45rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.slipPreview {
+  display: block;
+  max-width: 100%;
+  max-height: 18rem;
+  margin-top: 0.65rem;
+  border-radius: 0.45rem;
+  border: 1px solid #d7d2c6;
+  background: #fff;
+}
+.slipDriveLink {
+  background: #eef5f0;
+  border: 1px solid #c3d9ca;
+  border-radius: 0.45rem;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.92rem;
+}
+.slipDriveLink a { color: #184e35; font-weight: 600; }
 .paymentReceipt { border: 1px solid #85735d; padding: 1rem; margin-top: 1rem; }
 .paymentReceipt h2 { margin-top: 0.2rem; }
 .paymentReceipt dl > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 0.5rem; }
@@ -787,7 +833,7 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   .sessionBar, .financeNav, .appShell { width: calc(100% - 1.5rem); }
 }
 @media print {
-  .financeNav, .financeControls, .invoiceArea[hidden], .subTabs, .insightsRail { display: none !important; }
+  .financeNav, .financeControls, .invoiceArea[hidden], .subTabs, .insightsRail, .slipDropzone, .slipDriveLink { display: none !important; }
   .financePanel { padding: 0; margin: 0; border: 0; box-shadow: none; }
   .paymentReceipt { border: 0.55mm solid #85735d; padding: 7mm; margin: 0; font-size: 10pt; }
   .paymentReceipt dl > div { padding-block: 1.5mm; }

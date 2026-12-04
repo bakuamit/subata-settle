@@ -22,7 +22,7 @@ const commission: Omit<Line, "id"> = { description: "Commission", amount: "", ba
 import { profiles, type Developer } from "./vendors";
 const withholdingRates: WithholdingRate[] = [3, 15, 1, 0];
 
-export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections }: {
+export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections, initialMode = "sales", modeSignal = 0 }: {
   initialSale?: SalesCopy;
   savingSale?: boolean;
   invoiceDate: string;
@@ -31,8 +31,14 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   prosperBankAccount: string;
   canSync: boolean;
   onGoToCollections?: (invoiceNo: string) => void;
+  initialMode?: "sales" | "prosper";
+  modeSignal?: number;
 }) {
   const nextId = useRef(1 + Math.max(0, ...(initialSale?.lines ?? []).map(line => line.id)));
+  const [invoiceMode, setInvoiceMode] = useState<"sales" | "prosper">(initialSale ? "sales" : initialMode);
+  useEffect(() => {
+    if (modeSignal > 0) setInvoiceMode(initialMode);
+  }, [initialMode, modeSignal]);
   const [stamp,setStamp]=useState(initialSale?.stamp);
   const [bonusNote,setBonusNote]=useState(initialSale?.bonusNote || "");
   const [bonusType,setBonusType]=useState(initialSale?.bonusType || "Fixed");
@@ -157,7 +163,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     <label>Developer / customer
       <select disabled={Boolean(saleInput)} value={developer} onChange={(event) => selectDeveloper(event.target.value as Developer | "")}>
         <option value="">Select a customer</option>
-        {Object.entries(profiles).filter(([key]) => key !== "canvaz" || developer === "canvaz").map(([id, profile]) => <option key={id} value={id}>{profile.name}</option>)}
+        {Object.entries(profiles).filter(([key]) => key !== "prosper" && (key !== "canvaz" || developer === "canvaz")).map(([id, profile]) => <option key={id} value={id}>{profile.name}</option>)}
       </select>
     </label>
   );
@@ -199,10 +205,11 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     const message = reuse ? "New draft copied. Enter the new sale details and save it separately." : "Opened the saved invoice with its recorded fees.";
     setSaveState({ invoiceNo, message, saleRef: record.series === "sales" && !reuse ? record.saleRef : undefined });
     if (record.series === "prosper") {
-      setDeveloper("prosper");
-      setProsperCopy({ ...record, id, invoiceNo, receivedOn: reuse ? undefined : record.receivedOn, date: reuse ? invoiceDate : record.date });
+      setInvoiceMode("prosper");
+      setProsperCopy({ ...record, id, invoiceNo, receivedOn: reuse ? undefined : record.receivedOn, evidenceUrl: reuse ? undefined : record.evidenceUrl, bankReference: reuse ? undefined : record.bankReference, date: reuse ? invoiceDate : record.date });
       return;
     }
+    setInvoiceMode("sales");
     setDeveloper(Object.hasOwn(profiles, record.developer) && (record.developer !== "prosper" || record.saleInput)
       ? record.developer as Developer : "other");
     setBillTo(record.billTo);
@@ -282,8 +289,26 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
 
   return (
     <>
+    <div className={styles.subTabs} role="tablist" aria-label="Invoice type">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={invoiceMode === "sales"}
+        onClick={() => setInvoiceMode("sales")}
+      >
+        Developer Sales Invoice
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={invoiceMode === "prosper"}
+        onClick={() => setInvoiceMode("prosper")}
+      >
+        Property Management (Prosper)
+      </button>
+    </div>
     <InvoiceHistoryPanel onOpen={openHistory} />
-    <div hidden={developer === "prosper" && !saleInput} className={styles.workspace}>
+    <div hidden={invoiceMode === "prosper"} className={styles.workspace}>
       <section className={styles.editor}>
         <h1>Subata Settle</h1>
         {saleInput && <details><summary>Sale details and payment schedule</summary>
@@ -542,8 +567,8 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         </footer>
       </article>
     </div>
-    <div hidden={developer !== "prosper" || Boolean(saleInput)}>
-      <ProsperInvoice key={prosperCopy?.id ?? draftId} developerField={developerField}
+    <div hidden={invoiceMode !== "prosper"}>
+      <ProsperInvoice key={prosperCopy?.id ?? draftId}
         invoiceDate={invoiceDate} draftId={prosperCopy?.id ?? draftId} bankAccount={prosperBankAccount}
         canSync={canSync} initialCopy={prosperCopy} />
     </div>

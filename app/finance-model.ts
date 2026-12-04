@@ -9,7 +9,7 @@ export type TrackedInvoice = {
 };
 export type BankPayment = {
   kind: "payment"; id: string; reference: string; date: string; bankReference: string;
-  amount: string; evidence?: string; evidenceName?: string;
+  amount: string; evidence?: string; evidenceName?: string; evidenceUrl?: string;
 };
 export type Certificate = { kind: "certificate"; id: string; reference: string; date: string };
 export type FinanceRecord = TrackedInvoice | BankPayment | Certificate;

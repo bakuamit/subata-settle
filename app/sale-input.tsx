@@ -147,7 +147,7 @@ export function SaleInput({ onReview, onSaveStatus }: {
   return <section className={styles.financePanel}><h2>Sale Input</h2>
     <form ref={formRef} onSubmit={submit} onInvalid={()=>setMessage("Complete the highlighted required field before saving.")}><fieldset disabled={busy} className={styles.saleFields}>
       <h3>Buyer and property</h3><div className={styles.financeForm}>
-        <label>Developer<select required value={vendor} onChange={e=>setVendor(e.target.value as Developer)}><option value="">Choose developer</option>{Object.entries(profiles).filter(([key]) => key !== "canvaz").map(([key,p])=><option key={key} value={key}>{p.name}</option>)}</select></label>
+        <label>Developer<select required value={vendor} onChange={e=>setVendor(e.target.value as Developer)}><option value="">Choose developer</option>{Object.entries(profiles).filter(([key]) => key !== "canvaz" && key !== "prosper").map(([key,p])=><option key={key} value={key}>{p.name}</option>)}</select></label>
         <label>Project<input key={vendor} name="project" required list="settle-projects" placeholder="Choose or type a project" maxLength={160}/><datalist id="settle-projects">{(projects[vendor]||[]).map(p=><option key={p} value={p}/>)}</datalist></label>
         <label>Project code (3 letters)<input value={projectCode} required pattern="[A-Za-z]{3}" maxLength={3} placeholder="CAZ / BRI / THG" onChange={e=>setProjectCode(e.target.value.toUpperCase())}/></label>
         <label>Unit<input name="unit" required maxLength={80} type="text"/></label>

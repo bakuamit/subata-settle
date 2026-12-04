@@ -14,12 +14,40 @@ export function calculateProsperInvoice(amount: bigint | null, basis: ProsperAmo
 }
 
 export function prosperPeriod(date: string) {
-  const [year, month, day] = date.split("-").map(Number);
-  const late = day > 15;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return { start: "", end: "" };
+  let year = Number(match[1]);
+  let month = Number(match[2]);
+  const day = Number(match[3]);
+
+  // Transfers arriving on days 1-10 settle the prior month's second half (16-end).
+  // Days 11-25 settle the current month's first half (1-15).
+  // Days 26-31 settle the current month's second half (16-end).
+  let secondHalf: boolean;
+  if (day <= 10) {
+    month -= 1;
+    if (month < 1) {
+      month = 12;
+      year -= 1;
+    }
+    secondHalf = true;
+  } else if (day <= 25) {
+    secondHalf = false;
+  } else {
+    secondHalf = true;
+  }
+
+  const ym = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return {
-    start: date.slice(0, 7) + (late ? "-16" : "-01"),
-    end: date.slice(0, 7) + "-" + (late ? lastDay : 15),
+    start: ym + (secondHalf ? "-16" : "-01"),
+    end: ym + "-" + (secondHalf ? String(lastDay).padStart(2, "0") : "15"),
   };
 }
 
+export function prosperInvoiceNumber(periodStart: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(periodStart);
+  if (!match) return "";
+  const secondHalf = Number(match[3]) > 15;
+  return `INV-${match[1]}-${match[2]}${secondHalf ? "B-002" : "A-001"}`;
+}
