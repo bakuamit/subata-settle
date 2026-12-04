@@ -58,6 +58,7 @@ export function ProsperInvoice({
   const [receivedOn, setReceivedOn] = useState(initialCopy?.receivedOn || "");
   const [bankReference, setBankReference] = useState(initialCopy?.bankReference || "");
   const [evidenceUrl, setEvidenceUrl] = useState(initialCopy?.evidenceUrl || "");
+  const [stamp, setStamp] = useState(initialCopy?.stamp);
   const [confirmed, setConfirmed] = useState(false);
 
   // Payment slip image lives strictly in temporary page memory until uploaded to Google Drive.
@@ -118,6 +119,7 @@ export function ProsperInvoice({
       receivedOn,
       bankReference: bankReference.trim() || undefined,
       evidenceUrl: evidenceUrl || undefined,
+      stamp: stamp?.image ? stamp : undefined,
       ...overrides,
     };
   }
@@ -489,7 +491,9 @@ export function ProsperInvoice({
           <p role="alert">Bank receipt date cannot be later than today.</p>
         )}
 
-        <div id="prosper-stamp-editor" />
+        <div className={styles.fields}>
+          <div id="prosper-stamp-editor" />
+        </div>
         <div className={styles.actions}>
           {!invoiceNo && (
             <button type="button" disabled={syncing || scanning} onClick={() => storeDraft()}>
@@ -638,7 +642,7 @@ export function ProsperInvoice({
         </div>
         <InvoiceAmountInWords amount={invoice.gross} />
         <footer className={`${styles.invoiceFooter} ${styles.signatureOnly}`}>
-          <DirectorStamp editorId="prosper-stamp-editor" />
+          <DirectorStamp key={draftId} editorId="prosper-stamp-editor" initial={stamp} onChange={setStamp} />
         </footer>
       </article>
     </div>
