@@ -6,7 +6,8 @@
     "dev": "next dev",
     "start": "next start",
     "prebuild": "node scripts/prepare-receipt-ocr.mjs",
-    "predev": "node scripts/prepare-receipt-ocr.mjs"
+    "predev": "node scripts/prepare-receipt-ocr.mjs",
+    "deploy:scripts": "node scripts/deploy-clasp.mjs"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",
