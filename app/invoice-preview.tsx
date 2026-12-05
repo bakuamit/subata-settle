@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { approveInvoice, updateApprovedInvoice } from "./history-actions";
 import { Salesperson } from "./salesperson";
-import { DirectorStamp } from "./stamp";
+import { compactStamp, DirectorStamp } from "./stamp";
 import Image from "next/image";
 import {
   adjustedPrice, calculateInvoice, formatAmount, parseAmount, resolvePercentage,
@@ -261,7 +261,9 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
 
   function saveInvoice() {
     startSync(async () => {
-      const copy = salesCopy();
+      const packedStamp = await compactStamp(stamp);
+      if (packedStamp !== stamp) setStamp(packedStamp);
+      const copy = { ...salesCopy(), stamp: packedStamp };
       const r = await approveInvoice(copy, (!saleInput && developer !== "sansiri") || taxConfirmed);
       if (r.error || !r.invoiceNo) {
         setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: r.error || "Could not approve invoice." }));
@@ -363,7 +365,9 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         pdfNote = " (Drive PDF update unavailable.)";
       }
 
-      const updatedCopy = salesCopy(invoiceNo, nextPdfUrl);
+      const packedStamp = await compactStamp(stamp);
+      if (packedStamp !== stamp) setStamp(packedStamp);
+      const updatedCopy = { ...salesCopy(invoiceNo, nextPdfUrl), stamp: packedStamp };
       const r = await updateApprovedInvoice(updatedCopy);
       if (r.error || !r.invoiceNo) {
         setSaveState((x) => ({ ...x, message: r.error || "Could not overwrite this saved invoice." }));

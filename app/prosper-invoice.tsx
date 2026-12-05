@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { approveInvoice, checkProsperDuplicate, updateApprovedInvoice } from "./history-actions";
-import { DirectorStamp } from "./stamp";
+import { compactStamp, DirectorStamp } from "./stamp";
 import Image from "next/image";
 import { formatAmount, parseAmount, vatRate } from "./amounts";
 import { InvoiceAmountInWords, InvoicePaymentDetails } from "./invoice-details";
@@ -354,7 +354,9 @@ export function ProsperInvoice({
         }
 
         // 3. Issue and lock the invoice in Invoice Books.
-        const copy = prosperCopy({ evidenceUrl: driveUrl || undefined });
+        const packedStamp = await compactStamp(stamp);
+        if (packedStamp !== stamp) setStamp(packedStamp);
+        const copy = prosperCopy({ evidenceUrl: driveUrl || undefined, stamp: packedStamp });
         const result = await approveInvoice(copy, confirmed);
         if (result.error || !result.invoiceNo) {
           setSaved({ invoiceNo: result.invoiceNo, error: result.error || "Could not approve this invoice." });
@@ -475,7 +477,9 @@ export function ProsperInvoice({
         }
 
         // 2. Overwrite the single record in Invoice Books (same id & invoiceNo — zero duplicates).
-        const updatedCopy = prosperCopy({ invoiceNo, pdfUrl: nextPdfUrl || undefined });
+        const packedStamp = await compactStamp(stamp);
+        if (packedStamp !== stamp) setStamp(packedStamp);
+        const updatedCopy = prosperCopy({ invoiceNo, pdfUrl: nextPdfUrl || undefined, stamp: packedStamp });
         const result = await updateApprovedInvoice(updatedCopy);
         if (result.error || !result.invoiceNo) {
           setSaved({ invoiceNo, error: result.error || "Could not overwrite this saved invoice." });

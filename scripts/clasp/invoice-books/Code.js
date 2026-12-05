@@ -30,12 +30,70 @@ function settleValidDate(date) {
   );
 }
 
+const BOOK_CHUNK_CHARS = 7500;
+
+function readBookRows(allProps) {
+  const rows = [];
+  for (const [key, value] of Object.entries(allProps)) {
+    if (!key.startsWith("book/") || key.indexOf("#") !== -1) continue;
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && parsed.__chunked && Number(parsed.count) > 0) {
+        let joined = "";
+        let complete = true;
+        for (let i = 0; i < parsed.count; i++) {
+          const part = allProps[key + "#" + i];
+          if (typeof part !== "string") {
+            complete = false;
+            break;
+          }
+          joined += part;
+        }
+        if (complete && joined) rows.push(JSON.parse(joined));
+      } else if (parsed) {
+        rows.push(parsed);
+      }
+    } catch (_) {
+      // Skip corrupted property entry without breaking other records.
+    }
+  }
+  return rows;
+}
+
+function writeBookRow(store, allProps, key, obj) {
+  const data = JSON.stringify(obj);
+  const existingChunks = Object.keys(allProps).filter((k) => k.startsWith(key + "#"));
+  const byteLen = Utilities.newBlob(data).getBytes().length;
+
+  if (byteLen <= 8000) {
+    store.setProperty(key, data);
+    for (const chunkKey of existingChunks) store.deleteProperty(chunkKey);
+    return;
+  }
+
+  // Split into safe <8KB chunks so Google PropertiesService's 9KB per-property cap is never hit.
+  const chunks = [];
+  for (let i = 0; i < data.length; i += BOOK_CHUNK_CHARS) {
+    chunks.push(data.slice(i, i + BOOK_CHUNK_CHARS));
+  }
+  const batch = {};
+  batch[key] = JSON.stringify({ __chunked: true, count: chunks.length });
+  for (let i = 0; i < chunks.length; i++) {
+    batch[key + "#" + i] = chunks[i];
+  }
+  store.setProperties(batch, false);
+  for (const chunkKey of existingChunks) {
+    const idx = Number(chunkKey.slice(key.length + 1));
+    if (!Number.isInteger(idx) || idx >= chunks.length) {
+      store.deleteProperty(chunkKey);
+    }
+  }
+}
+
 function settleBooks(p) {
   const store = PropertiesService.getScriptProperties();
   const allProps = store.getProperties();
-  const rows = Object.entries(allProps)
-    .filter(([key]) => key.startsWith("book/"))
-    .map(([, v]) => JSON.parse(v));
+  const rows = readBookRows(allProps);
 
   const list = () => {
     const usedBytes = Object.entries(allProps).reduce(
@@ -83,7 +141,7 @@ function settleBooks(p) {
       return { error: "Check the payment date and amount." };
     }
     r.payments.push(p.payment);
-    store.setProperty("book/" + r.id, JSON.stringify(r));
+    writeBookRow(store, allProps, "book/" + r.id, r);
     return { ok: true };
   }
 
@@ -97,7 +155,7 @@ function settleBooks(p) {
       return { error: "Check the payment date and amount." };
     }
     r.payments[idx] = Object.assign({}, r.payments[idx], p.payment);
-    store.setProperty("book/" + r.id, JSON.stringify(r));
+    writeBookRow(store, allProps, "book/" + r.id, r);
     return { ok: true };
   }
 
@@ -108,7 +166,7 @@ function settleBooks(p) {
     const before = (r.payments || []).length;
     r.payments = (r.payments || []).filter((x) => x.id !== p.paymentId);
     if (r.payments.length === before) return { error: "Payment record not found." };
-    store.setProperty("book/" + r.id, JSON.stringify(r));
+    writeBookRow(store, allProps, "book/" + r.id, r);
     return { ok: true };
   }
 
@@ -125,7 +183,7 @@ function settleBooks(p) {
     old.deleted = true;
     old.deletedAt = new Date().toISOString();
     old.deleteReason = "User confirmed test invoice";
-    store.setProperty(key, JSON.stringify(old));
+    writeBookRow(store, allProps, key, old);
     return { ok: true };
   }
 
@@ -173,11 +231,7 @@ function settleBooks(p) {
         payments,
         updatedAt: new Date().toISOString(),
       });
-      const updatedData = JSON.stringify(updated);
-      if (Utilities.newBlob(updatedData).getBytes().length > 9000) {
-        return { error: "This invoice is too large to save. Shorten the notes and retry." };
-      }
-      store.setProperty(key, updatedData);
+      writeBookRow(store, allProps, key, updated);
       return { ok: true, invoiceNo: old.number, updated: true };
     }
     return p.op === "approve" && old.fingerprint === p.fingerprint
@@ -189,7 +243,7 @@ function settleBooks(p) {
     const r = old || { id: p.id, source: p.source };
     r.deleted = true;
     delete r.copy;
-    store.setProperty(key, JSON.stringify(r));
+    writeBookRow(store, allProps, key, r);
     return { ok: true };
   }
 
@@ -275,10 +329,6 @@ function settleBooks(p) {
     }
   }
 
-  const data = JSON.stringify(r);
-  if (Utilities.newBlob(data).getBytes().length > 9000) {
-    return { error: "This sale is too large to save. Shorten the notes and retry." };
-  }
-  store.setProperty(key, data);
+  writeBookRow(store, allProps, key, r);
   return { ok: true, invoiceNo: r.number };
 }

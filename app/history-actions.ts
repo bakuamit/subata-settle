@@ -8,7 +8,7 @@ import { hasSettleAccess } from "./access";
 import type { EditableInvoice, EncryptedInvoice, InvoiceCopy } from "./history-types";
 
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const maxPlaintext = 24000;
+const maxPlaintext = 64000;
 
 function historyKey() {
   const value = process.env.SETTLE_HISTORY_KEY;
@@ -17,7 +17,7 @@ function historyKey() {
 
 function decode(copy: EncryptedInvoice, key: Buffer): EditableInvoice | null {
   try {
-    if (!idPattern.test(copy.id) || copy.token.length > 33000) return null;
+    if (!idPattern.test(copy.id) || copy.token.length > 90000) return null;
     const compressed = copy.token.startsWith("z.");
     const parts = (compressed ? copy.token.slice(2) : copy.token)
       .split(".")
@@ -66,7 +66,7 @@ function seal(copy: InvoiceCopy, key: Buffer) {
   if (bytes.length > maxPlaintext) throw Error("Sale notes exceed the storage limit.");
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const encrypted = Buffer.concat([cipher.update(deflateRawSync(bytes)), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(deflateRawSync(bytes, { level: 9 })), cipher.final()]);
   return {
     id: copy.id,
     savedAt,
@@ -113,7 +113,7 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
   const payload = {
     id: copy.id,
     copy: record,
-    source: sale?.saleInput ? seal({ ...copy, stamp: undefined }, key) : undefined,
+    source: !overwriteApproved && sale?.saleInput ? seal({ ...copy, stamp: undefined }, key) : undefined,
     unitKey,
     date,
     unit: sale?.details.unit,
