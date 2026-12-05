@@ -57,6 +57,7 @@ const reply = (status, data = "", headers = {}) => ({
   getResponseCode: () => status, getHeaders: () => headers, getContentText: () => data, getContent: () => Buffer.from(data),
 });
 let unavailable = "";
+let contentShared = false;
 const vm = createContext({
   DriveApp: { Access: { PRIVATE: "PRIVATE" }, getFolderById: id => folders.get(id), getFileById: id => files.get(id) },
   SpreadsheetApp: { openById: () => ({ getSheetByName: name => tabs.get(name), insertSheet: tab }), flush() {} },
@@ -73,6 +74,12 @@ const vm = createContext({
   },
   UrlFetchApp: {
     fetch(url, options) {
+      if (url.startsWith("https://www.googleapis.com/drive/v3/files/" + folderId + "?fields=")) {
+        return reply(200, JSON.stringify({
+          ownedByMe: true, trashed: false, inheritedPermissionsDisabled: true,
+          permissions: [{ role: "owner" }, { role: "reader", ...(contentShared ? {} : { view: "metadata" }) }],
+        }));
+      }
       if (url.endsWith("uploadType=resumable")) {
         const id = "mock:upload:" + counter();
         uploads.set(id, { meta: JSON.parse(options.payload), bytes: Buffer.alloc(0) });
@@ -145,6 +152,7 @@ export async function googleFixture(month) {
     url: "http://127.0.0.1:" + server.address().port,
     close: () => server.close(),
     makeUnavailable(evidenceId) { unavailable = evidenceId; },
+    setContentShared(value) { contentShared = value; },
     data: () => vm.reconLoad(tabs.get("Recon " + month)),
     files: () => [...files.values()],
   };

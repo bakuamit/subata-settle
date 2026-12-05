@@ -5,7 +5,17 @@ const RECON_HEADERS = ["Kind", "ID", "Bank", "Date", "Description", "Reference",
 function reconRoot() {
   const id = properties().getProperty("RECON_FOLDER_ID");
   requireOffice(id && RECON_ID.test(id), "Set RECON_FOLDER_ID to the restricted My Drive folder.");
-  return ownerOnly(DriveApp.getFolderById(id));
+  const response = googleFetch("https://www.googleapis.com/drive/v3/files/" + id +
+    "?fields=ownedByMe,trashed,inheritedPermissionsDisabled,permissions(role,view)", { method: "get" });
+  requireOffice(response.getResponseCode() === 200, "Could not verify the reconciliation folder's Drive permissions.");
+  const folder = JSON.parse(response.getContentText());
+  const permissions = folder.permissions || [];
+  requireOffice(folder.ownedByMe === true && !folder.trashed &&
+    permissions.some(permission => permission.role === "owner") &&
+    permissions.every(permission => permission.role === "owner" ||
+      (folder.inheritedPermissionsDisabled === true && permission.role === "reader" && permission.view === "metadata")),
+    "The reconciliation folder must grant content access only to its owner.");
+  return DriveApp.getFolderById(id);
 }
 
 function reconMonth(month, create) {
@@ -166,7 +176,4 @@ function reconcile(p) {
 // Run once in the Apps Script editor as the owner to verify OAuth and folder access.
 function authorizeReconciliation() {
   reconSheet("2000-01", false);
-  const folder = reconRoot();
-  const response = googleFetch("https://www.googleapis.com/drive/v3/files/" + folder.getId() + "?fields=id", { method: "get" });
-  requireOffice(response.getResponseCode() === 200, "Enable the Google Drive API in this Apps Script project's Cloud project, then run this check again.");
 }

@@ -87,6 +87,12 @@ try {
     return (await fetch("/api/reconciliation", { method: "POST", body: JSON.stringify({ op: "reconLoad", month }) })).status;
   }, month);
   assert.equal(csrf, 200);
+  google.setContentShared(true);
+  assert.equal(await page.evaluate(async month => {
+    const r = await fetch("/api/reconciliation", { method: "POST", body: JSON.stringify({ op: "reconLoad", month }) });
+    return (await r.json()).error;
+  }, month), "The reconciliation folder must grant content access only to its owner.");
+  google.setContentShared(false);
   const cookie = (await context.cookies()).map(item => item.name + "=" + item.value).join("; ");
   const badOrigin = await fetch(origin + "/api/reconciliation", {
     method: "POST", headers: { Cookie: cookie, Origin: "https://example.invalid" }, body: JSON.stringify({ op: "reconLoad", month }),
