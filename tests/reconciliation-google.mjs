@@ -119,6 +119,7 @@ export async function googleFixture(month) {
     ["INV200", "Origin", "04", "30000", "0"],
     ["INV201", "Origin", "04", "80000", "0"],
     ["PROSPER100", "Prosper Hospitality Co., Ltd.", "07", "78000", "0"],
+    ["PROSPER200", "Prosper Hospitality Co., Ltd.", "08", "42000", "0"],
   ];
   const server = createServer(async (req, res) => {
     const chunks = [];

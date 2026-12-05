@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { formatAmount } from "./amounts";
+import { invoiceTotals } from "./finance-model";
 import { openEditableInvoices, saveEditableInvoice, deleteDraft, deleteTestInvoice } from "./history-actions";
 import type { EditableInvoice, EncryptedInvoice, InvoiceCopy } from "./history-types";
 import { formatInvoiceDate } from "./invoice-format";
@@ -45,14 +47,16 @@ export async function saveToInvoiceHistory(copy: InvoiceCopy) {
   return shared ? "Saved to shared Invoice History." : "Saved to Invoice History on this browser.";
 }
 
-export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0 }: {
+export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0, onChanged }: {
   onOpen: (record: EditableInvoice, reuse: boolean, print?: boolean) => void;
   series?: "sales" | "prosper";
   refreshSignal?: number;
+  onChanged?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [pending, startTransition] = useTransition();
   const [items, setItems] = useState<EditableInvoice[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [fetched, setFetched] = useState(0);
   const [more, setMore] = useState(false);
   const [shared, setShared] = useState(false);
@@ -75,6 +79,7 @@ export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0 }: {
           for (const record of response.records) byId.set(record.id, record);
           return [...byId.values()].sort((a, b) => b.savedAt - a.savedAt);
         });
+        setLoaded(true);
         setFetched(offset + pageSize);
         setMore(stored.length > offset + pageSize);
         if (stored.length && !response.records.length) setProblem("Could not open the saved copies. Unlock Settle again and retry.");
@@ -85,18 +90,17 @@ export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0 }: {
   }
 
   useEffect(() => {
-    if (refreshSignal > 0 && expanded) {
-      load(true);
-    }
+    load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal]);
 
   const visibleItems = series ? items.filter(record => record.series === series) : items;
-  const heading = series === "prosper"
+  const baseHeading = series === "prosper"
     ? "Saved Invoices · Property Management"
     : series === "sales"
       ? "Saved Invoices · Developer Sales"
       : "Invoice History";
+  const heading = loaded ? `${baseHeading} (${visibleItems.length})` : baseHeading;
   const emptyLabel = series === "prosper"
     ? "No saved property management invoices yet."
     : series === "sales"
@@ -106,7 +110,7 @@ export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0 }: {
   return (
     <section
       className={`${styles.historyPanel} ${series === "prosper" ? styles.prosperHistoryPanel : ""}`}
-      aria-label={heading}
+      aria-label={baseHeading}
     >
       <div className={styles.historyHeader}>
         <button type="button" aria-expanded={expanded} onClick={() => {
@@ -134,9 +138,11 @@ export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0 }: {
               ? ["Prosper Hospitality", periodLabel].filter(Boolean).join(" · ")
               : [record.details.client || record.billTo, record.details.unit].filter(Boolean).join(" · ") || "Sales invoice";
             const date = formatInvoiceDate(record.series === "prosper" ? record.date : record.details.date);
+            const gross = invoiceTotals(record).gross;
+            const amountLabel = gross > BigInt(0) ? `฿${formatAmount(gross)}` : "";
             return (
               <li key={record.id}>
-                <div><strong>{title}</strong><br /><small>{[record.invoiceNo || "Draft", date].filter(Boolean).join(" · ")}</small></div>
+                <div><strong>{title}</strong><br /><small>{[record.invoiceNo || "Draft", date, amountLabel].filter(Boolean).join(" · ")}</small></div>
                 <div className={styles.historyActions}>
                   <button type="button" onClick={() => { onOpen(record, false); setExpanded(false); }}>
                     {record.invoiceNo ? "Open / edit saved invoice" : "Open / edit draft"}
@@ -146,14 +152,14 @@ export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0 }: {
                   </button>
                   {record.invoiceNo && <button type="button" disabled={pending} onClick={() => {
                     if (!window.confirm("Delete test invoice " + record.invoiceNo + "? Confirm it was only a test and has not been sent to the vendor. It will leave active history, taxes and ledger. Its number stays reserved in the audit record.")) return;
-                    startTransition(async () => { try { const res = await deleteTestInvoice(record); if (res.error) throw Error(res.error); localStorage.removeItem(prefix + record.id); setItems(items => items.filter(x => x.id !== record.id)); } catch (e) { setProblem((e as Error).message); } });
+                    startTransition(async () => { try { const res = await deleteTestInvoice(record); if (res.error) throw Error(res.error); localStorage.removeItem(prefix + record.id); setItems(items => items.filter(x => x.id !== record.id)); onChanged?.(); } catch (e) { setProblem((e as Error).message); } });
                   }}>Delete test invoice</button>}
                   {!record.invoiceNo && <button type="button" disabled={pending} onClick={() => {
                     const msg = record.series === "prosper"
                       ? "Delete this property management draft?"
                       : "Delete this draft? The underlying sale will be retained.";
                     if (!window.confirm(msg)) return;
-                    startTransition(async () => { try { const res = await deleteDraft(record); if (res.error) throw Error(res.error); localStorage.removeItem(prefix + record.id); setItems(items => items.filter(x => x.id !== record.id)); } catch (e) { setProblem((e as Error).message); } });
+                    startTransition(async () => { try { const res = await deleteDraft(record); if (res.error) throw Error(res.error); localStorage.removeItem(prefix + record.id); setItems(items => items.filter(x => x.id !== record.id)); onChanged?.(); } catch (e) { setProblem((e as Error).message); } });
                   }}>Delete draft</button>}
                   <button type="button" onClick={() => { onOpen(record, true); setExpanded(false); }}>
                     {record.series === "prosper" ? "Copy for new invoice" : "Copy for new sale"}

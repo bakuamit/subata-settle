@@ -320,7 +320,8 @@ export function ProsperInvoice({
       try {
         const packedStamp = await compactStamp(stamp);
         if (packedStamp !== stamp) setStamp(packedStamp);
-        setHistoryStatus(await saveToInvoiceHistory(prosperCopy({ stamp: packedStamp })));
+        const msg = await saveToInvoiceHistory(prosperCopy({ stamp: packedStamp }));
+        setHistoryStatus(`${msg} Click "Start a new invoice" before entering a different Prosper invoice.`);
         onSaved?.();
         if (print) printCurrent();
       } catch (error) {
@@ -349,6 +350,7 @@ export function ProsperInvoice({
 
         // 2. Upload attached screenshot directly to Google Drive (never stored in browser or Vercel).
         let driveUrl = evidenceUrl;
+        let reusedDriveSlip = false;
         if (slip && !driveUrl) {
           const uploaded = await uploadProsperSlip({
             invoiceNo: expectedNo || undefined,
@@ -360,26 +362,24 @@ export function ProsperInvoice({
             fileName: slip.name,
             fileMime: slip.mime,
           });
-          if (uploaded.duplicate) {
-            if (uploaded.evidenceUrl) setEvidenceUrl(uploaded.evidenceUrl);
+          if (uploaded.duplicate && uploaded.evidenceUrl) {
+            // Step 1 already verified this invoice number/period is not yet approved in Invoice Books,
+            // so reuse the existing Drive payment slip instead of blocking invoice approval.
+            driveUrl = uploaded.evidenceUrl;
+            reusedDriveSlip = true;
+            setEvidenceUrl(driveUrl);
             setSlip(null);
-            setSaved({
-              error:
-                (uploaded.error || "This payment slip is already saved in Google Drive. Duplicate upload blocked.") +
-                " The existing Google Drive file has been linked above — click Approve again only if this invoice has not been issued yet.",
-            });
-            return;
-          }
-          if (uploaded.error || !uploaded.evidenceUrl) {
+          } else if (uploaded.error || !uploaded.evidenceUrl) {
             setSaved({
               error:
                 (uploaded.error || "Could not upload payment screenshot to Google Drive.") +
                 " Your invoice was not approved yet — please retry.",
             });
             return;
+          } else {
+            driveUrl = uploaded.evidenceUrl;
+            setEvidenceUrl(driveUrl);
           }
-          driveUrl = uploaded.evidenceUrl;
-          setEvidenceUrl(driveUrl);
         }
 
         // 3. Issue and lock the invoice in Invoice Books.
@@ -396,12 +396,14 @@ export function ProsperInvoice({
 
         // Lock the final invoice number in UI immediately so "Draft" disappears right away (even while PDF & backup run).
         if (slip) setSlip(null);
+        const slipNote = driveUrl
+          ? reusedDriveSlip
+            ? " Linked existing payment slip in Google Drive."
+            : " Payment slip saved to Google Drive."
+          : "";
         setSaved({
           invoiceNo: result.invoiceNo,
-          message:
-            `Tax invoice / receipt approved (${result.invoiceNo}).` +
-            (driveUrl ? " Payment slip saved to Google Drive." : "") +
-            " Saving PDF to Google Drive & backing up…",
+          message: `Tax invoice / receipt approved (${result.invoiceNo}).${slipNote} Saving PDF to Google Drive & backing up…`,
         });
 
         // 4. Save printable PDF directly to Google Drive (Subata Settle / Saved Invoices).
@@ -465,7 +467,7 @@ export function ProsperInvoice({
         }
 
         const notes: string[] = ["Tax invoice / receipt approved (" + result.invoiceNo + ")."];
-        if (driveUrl) notes.push("Payment slip saved to Google Drive.");
+        if (driveUrl) notes.push(reusedDriveSlip ? "Linked existing payment slip in Google Drive." : "Payment slip saved to Google Drive.");
         if (pdfNote) notes.push(pdfNote);
         if (backupNote) notes.push(backupNote);
         setSaved({ invoiceNo: result.invoiceNo, message: notes.join(" ") });
@@ -747,6 +749,11 @@ export function ProsperInvoice({
           >
             {invoiceNo ? "Print final invoice / Save as PDF" : "Print draft / Save PDF"}
           </button>
+          {!invoiceNo && onNewInvoice && (Boolean(amountText || receivedOn || slip || historyStatus || initialCopy)) && (
+            <button type="button" disabled={syncing || scanning} onClick={onNewInvoice}>
+              Start a new invoice
+            </button>
+          )}
         </div>
         {canSync && !invoiceNo && (() => {
           const missing: string[] = [];

@@ -24,7 +24,7 @@ const commission: Omit<Line, "id"> = { description: "Commission", amount: "", ba
 import { profiles, type Developer } from "./vendors";
 const withholdingRates: WithholdingRate[] = [3, 15, 1, 0];
 
-export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialProsperDraftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections, initialMode = "sales", modeSignal = 0, onModeChange }: {
+export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialProsperDraftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections, initialMode = "sales", modeSignal = 0, onModeChange, onDataChanged }: {
   initialSale?: SalesCopy;
   savingSale?: boolean;
   invoiceDate: string;
@@ -37,10 +37,15 @@ export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialPr
   initialMode?: "sales" | "prosper";
   modeSignal?: number;
   onModeChange?: (mode: "sales" | "prosper") => void;
+  onDataChanged?: () => void;
 }) {
   const nextId = useRef(1 + Math.max(0, ...(initialSale?.lines ?? []).map(line => line.id)));
   const [invoiceMode, setInvoiceMode] = useState<"sales" | "prosper">(initialSale ? "sales" : initialMode);
   const [historyRefresh, setHistoryRefresh] = useState(0);
+  function notifySaved() {
+    setHistoryRefresh((n) => n + 1);
+    onDataChanged?.();
+  }
   useEffect(() => {
     if (modeSignal > 0) setInvoiceMode(initialMode);
   }, [initialMode, modeSignal]);
@@ -226,7 +231,7 @@ export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialPr
         if (packedStamp !== stamp) setStamp(packedStamp);
         const message = await saveToInvoiceHistory({ ...salesCopy(), stamp: packedStamp });
         setSaveState(state => ({ ...state, message }));
-        setHistoryRefresh((n) => n + 1);
+        notifySaved();
         if (print) window.print();
       } catch (error) {
         setSaveState(state => ({ ...state, message: error instanceof Error ? error.message : "Could not save this invoice." }));
@@ -310,7 +315,7 @@ export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialPr
         return;
       }
       updateLocalInvoiceRecord(r.record);
-      setHistoryRefresh((n) => n + 1);
+      notifySaved();
       setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: `Invoice approved (${r.invoiceNo}). Saving PDF to Google Drive & backing up…` }));
 
       let savedPdfUrl = pdfUrl;
@@ -329,7 +334,7 @@ export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialPr
             pdfNote = " Invoice PDF saved to Google Drive (Saved Invoices).";
             const withPdf = await updateApprovedInvoice({ ...copy, invoiceNo: r.invoiceNo, pdfUrl: savedPdfUrl });
             updateLocalInvoiceRecord(withPdf.record);
-            setHistoryRefresh((n) => n + 1);
+            notifySaved();
           } else if (pdfRes.error) {
             pdfNote = " (Drive PDF: " + pdfRes.error + ")";
           }
@@ -416,7 +421,7 @@ export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialPr
         return;
       }
       updateLocalInvoiceRecord(r.record);
-      setHistoryRefresh((n) => n + 1);
+      notifySaved();
 
       const commissionGross = printedLines
         .filter(({ line }) => line.method === "percentage")
@@ -506,7 +511,7 @@ export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialPr
         Property Management (Prosper)
       </button>
     </div>
-    <InvoiceHistoryPanel series={invoiceMode} refreshSignal={historyRefresh} onOpen={openHistory} />
+    <InvoiceHistoryPanel series={invoiceMode} refreshSignal={historyRefresh} onOpen={openHistory} onChanged={onDataChanged} />
     <div hidden={invoiceMode === "prosper"} className={styles.workspace}>
       <section className={styles.editor}>
         <h1>Subata Settle</h1>
@@ -815,7 +820,7 @@ export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialPr
         onAutoPrintConsumed={() => setProsperAutoPrint(0)}
         onGoToCollections={onGoToCollections}
         onNewInvoice={startNewProsperInvoice}
-        onSaved={() => setHistoryRefresh((n) => n + 1)}
+        onSaved={notifySaved}
       />
     </div>
     </>

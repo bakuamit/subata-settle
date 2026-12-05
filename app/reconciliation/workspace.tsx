@@ -19,7 +19,19 @@ type PendingDocument = { file: File; key: string; role: string; rowId: string };
 const localFile = (file: File) => ({ file, url: URL.createObjectURL(file) });
 const messageFor = (error: unknown) => error instanceof Error ? error.message : "The operation did not finish.";
 
-export function BankReconciliation({ today, invoices, invoiceNotice }: { today: string; invoices: Candidate[]; invoiceNotice: string }) {
+export function BankReconciliation({
+  today,
+  invoices,
+  invoiceNotice,
+  onRefreshInvoices,
+  refreshingInvoices,
+}: {
+  today: string;
+  invoices: Candidate[];
+  invoiceNotice: string;
+  onRefreshInvoices?: () => void;
+  refreshingInvoices?: boolean;
+}) {
   const [month, setMonth] = useState(() => previousMonth(today));
   const [data, setData] = useState(initial);
   const [files, setFiles] = useState<Record<string, LocalFile>>({});
@@ -118,7 +130,8 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
     if (phase !== "match" || data.closed || expensesLoadedMonth !== month) return;
     const unmatchedIds = data.rows.filter(r => r.reviewed && !r.match && !r.draftMatch).map(r => r.id).join(",");
     if (!unmatchedIds) return;
-    const key = `${month}|${unmatchedIds}|${invoices.length}|${expenses.length}`;
+    const invoiceKey = invoices.map(inv => `${inv.id}:${inv.amount}:${inv.date}:${inv.received ?? ""}:${inv.payments?.length ?? 0}`).join(";");
+    const key = `${month}|${unmatchedIds}|${invoiceKey}|${expenses.length}`;
     if (lastAutoKey.current === key) return;
     lastAutoKey.current = key;
     const allCandidates = [...invoices, ...expenses];
@@ -557,7 +570,15 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
       {phase === "match" && <>
         {invoiceNotice && <p className={styles.warning}>{invoiceNotice}</p>}
         {expenseNotice && <p className={styles.caption}>{expenseNotice}</p>}
-        <ReconciliationList data={data} active={selectedRow} select={setSelectedRow} onAutoMatch={() => runAutoMatch(false)}>
+        <ReconciliationList
+          data={data}
+          active={selectedRow}
+          select={setSelectedRow}
+          onAutoMatch={() => runAutoMatch(false)}
+          invoices={invoices}
+          onRefreshInvoices={onRefreshInvoices}
+          refreshingInvoices={refreshingInvoices}
+        >
           {selected && <MatchEditor key={selected.id} data={data} row={selected} candidates={[...invoices, ...expenses]}
             update={match => patchRow(selected.id, { draftMatch: match })}
             confirm={match => patchRow(selected.id, { match, draftMatch: undefined })}

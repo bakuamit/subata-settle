@@ -2,22 +2,25 @@
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
-import { books } from "./books";
+import { books, type BookRow } from "./books";
 import { invoiceTotals } from "./finance-model";
 import { hasSettleAccess } from "./access";
+import { prosperPeriod } from "./prosper-amounts";
 import type { EditableInvoice, EncryptedInvoice, InvoiceCopy } from "./history-types";
 
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxPlaintext = 64000;
+const maxDecodeToken = 400000;
+const maxDecodePlaintext = 300000;
 
 function historyKey() {
   const value = process.env.SETTLE_HISTORY_KEY;
   return value && /^[a-f0-9]{64}$/i.test(value) ? Buffer.from(value, "hex") : null;
 }
 
-function decode(copy: EncryptedInvoice, key: Buffer): EditableInvoice | null {
+function decode(copy: EncryptedInvoice, key: Buffer, relaxIssued = false): EditableInvoice | null {
   try {
-    if (!idPattern.test(copy.id) || copy.token.length > 90000) return null;
+    if (!copy || !idPattern.test(copy.id) || typeof copy.token !== "string" || copy.token.length > maxDecodeToken) return null;
     const compressed = copy.token.startsWith("z.");
     const parts = (compressed ? copy.token.slice(2) : copy.token)
       .split(".")
@@ -27,14 +30,42 @@ function decode(copy: EncryptedInvoice, key: Buffer): EditableInvoice | null {
     cipher.setAuthTag(parts[1]);
     const decrypted = Buffer.concat([cipher.update(parts[2]), cipher.final()]);
     const data = JSON.parse(
-      (compressed ? inflateRawSync(decrypted, { maxOutputLength: maxPlaintext }) : decrypted).toString()
+      (compressed ? inflateRawSync(decrypted, { maxOutputLength: maxDecodePlaintext }) : decrypted).toString()
     ) as EditableInvoice;
-    return data.id === copy.id && data.savedAt === copy.savedAt && Boolean(data.invoiceNo) === copy.issued
+    return data.id === copy.id && data.savedAt === copy.savedAt && (relaxIssued || Boolean(data.invoiceNo) === copy.issued)
       ? data
       : null;
   } catch {
     return null;
   }
+}
+
+function reconstructFromBookRow(row: BookRow): EditableInvoice | null {
+  if (!row.number || !row.id) return null;
+  const isProsper = Boolean(row.periodStart && row.periodEnd) || /^INV-\d{4}-\d{2}[AB]-\d{3}$/i.test(row.number);
+  if (!isProsper) return null;
+  const payment = (row.payments || [])[0];
+  const netSatang = Number(row.net || payment?.amount || 0);
+  const amountText = Number.isFinite(netSatang) && netSatang > 0 ? (netSatang / 100).toFixed(2) : "";
+  const date = row.date || payment?.date || "";
+  const period =
+    row.periodStart && row.periodEnd
+      ? { start: row.periodStart, end: row.periodEnd }
+      : prosperPeriod(payment?.date || date);
+  const savedAt = row.copy?.savedAt || (date ? Date.parse(date + "T00:00:00Z") : 0) || Date.now();
+  return {
+    id: row.id,
+    invoiceNo: row.number,
+    series: "prosper",
+    date,
+    period,
+    amountText,
+    basis: "owner-inclusive",
+    receivedOn: payment?.date || date,
+    bankReference: payment?.bankReference,
+    evidenceUrl: payment?.evidenceUrl,
+    savedAt,
+  };
 }
 
 async function syncArchive(local: EncryptedInvoice[]) {
@@ -150,7 +181,11 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
   if (result.error || (!result.ok && !result.invoiceNo)) {
     throw Error(result.error || "Storage did not confirm the save.");
   }
-  return { record, shared: true, invoiceNo: result.invoiceNo };
+  const finalRecord =
+    approve && result.invoiceNo && !copy.invoiceNo
+      ? seal({ ...copy, invoiceNo: result.invoiceNo }, key)
+      : record;
+  return { record: finalRecord, shared: true, invoiceNo: result.invoiceNo };
 }
 
 export async function saveEditableInvoice(copy: InvoiceCopy) {
@@ -231,7 +266,7 @@ export async function openEditableInvoices(local: EncryptedInvoice[], includeSha
     return { records: [], shared: false, rows: [], taxPayments: {}, storage: undefined };
   }
   const verified = local.slice(0, 20).flatMap((record) => {
-    const plain = decode(record, key);
+    const plain = decode(record, key, true);
     return plain ? [{ record, plain }] : [];
   });
   const [shared, currentBooks] = await Promise.all([
@@ -241,7 +276,7 @@ export async function openEditableInvoices(local: EncryptedInvoice[], includeSha
   if (currentBooks.error) throw Error(currentBooks.error);
   const records = new Map(verified.map(({ plain }) => [plain.id, plain]));
   for (const copy of shared ?? []) {
-    const plain = decode(copy, key);
+    const plain = decode(copy, key, true);
     const current = plain && records.get(plain.id);
     if (plain && (!current || (!current.invoiceNo && (plain.invoiceNo || plain.savedAt > current.savedAt)))) {
       records.set(plain.id, plain);
@@ -253,12 +288,15 @@ export async function openEditableInvoices(local: EncryptedInvoice[], includeSha
       records.delete(row.id);
       continue;
     }
-    const plain = row.copy && decode(row.copy, key);
-    if (plain) records.set(row.id, { ...plain, invoiceNo: row.number || undefined });
+    const plain =
+      (row.copy && decode(row.copy, key, true)) ||
+      (row.source && decode(row.source, key, true)) ||
+      reconstructFromBookRow(row);
+    if (plain) records.set(row.id, { ...plain, invoiceNo: row.number || plain.invoiceNo || undefined });
   }
   return {
     records: [...records.values()].sort((a, b) => b.savedAt - a.savedAt),
-    shared: shared !== null,
+    shared: shared !== null || Array.isArray(currentBooks.rows),
     rows: activeRows,
     taxPayments: currentBooks.taxPayments || {},
     storage: currentBooks.storage,

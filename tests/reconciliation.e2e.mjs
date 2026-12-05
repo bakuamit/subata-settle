@@ -186,7 +186,7 @@ try {
   // Edit auto-matched Prosper line to upload payout statement PDF evidence
   await choose("Prosper");
   await button("Edit confirmed match").click();
-  await page.getByText(/78% owner share/).waitFor();
+  await page.getByText(/78% owner share/).first().waitFor();
   await page.getByLabel("Upload evidence").setInputFiles({
     name: "synthetic-prosper.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
   });
@@ -253,7 +253,14 @@ try {
   await page.getByLabel("Statement month").fill(altMonth);
   await status("Ready for bank statements");
   await page.getByLabel("Upload screenshot, PDF, CSV or Excel for BBL").setInputFiles({
-    name: "synthetic.csv", mimeType: "text/csv", buffer: Buffer.from(`Date,Description,Debit,Credit,Balance\n${altMonth}-01,CSV fee,5,,995`),
+    name: "synthetic.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      `Date,Description,Debit,Credit,Balance\n` +
+      `${altMonth}-01,CSV fee,5,,995\n` +
+      `${altMonth}-03,Transfer to Amit,150,,845\n` +
+      `${altMonth}-04,Prosper transfer,,420,1265`
+    ),
   });
   const workbook = new ExcelJS.Workbook();
   workbook.addWorksheet("Statement").addRows([
@@ -263,12 +270,21 @@ try {
     name: "synthetic.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(await workbook.xlsx.writeBuffer()),
   });
   await button("Review").click();
-  assert.equal(await reviewRows().count(), 2);
-  assert.equal(await reviewRows().nth(1).getByLabel("Transaction date").inputValue(), altMonth + "-02");
+  assert.equal(await reviewRows().count(), 4);
+  assert.equal(await reviewRows().nth(3).getByLabel("Transaction date").inputValue(), altMonth + "-02");
   await button("Bank sources").click();
   await button("Remove", uob).click();
   await uob.getByLabel("No activity this month").check();
-  console.log("PASS: clipboard paste, image replacement, OCR, overlap and repeat preservation, manual correction, coverage, withholding, split and partial invoice, transfer, expense and Prosper evidence, optimistic retry, reload, CSV/XLSX, no activity and inspection of the exported Excel/ZIP.");
+  await button("Reconcile").click();
+  await page.getByText(/Subata Settle invoices ready for matching.*PROSPER100.*PROSPER200/).waitFor();
+  assert.match(await bankLine("Prosper transfer").innerText(), /Matched · Prosper payout/);
+  await choose("Transfer to Amit");
+  await page.getByLabel("Transaction type").selectOption("Bank Loan Return to Director");
+  assert.match(await bankLine("Transfer to Amit").innerText(), /Matched · Bank Loan Return to Director/);
+  await page.getByText("Confirmed as Bank Loan Return to Director — no supporting evidence required.", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Upload evidence").count(), 0);
+  assert.equal(await page.getByRole("table").last().locator("tbody tr").filter({ hasText: "Transfer to Amit" }).count(), 0);
+  console.log("PASS: clipboard paste, image replacement, OCR, overlap and repeat preservation, manual correction, coverage, withholding, split and partial invoice, transfer, expense, multi-Prosper auto-match, Bank Loan Return to Director (evidence-free), optimistic retry, reload, CSV/XLSX, no activity and inspection of the exported Excel/ZIP.");
 } finally {
   if (browser) await browser.close();
   if (app.exitCode === null) {

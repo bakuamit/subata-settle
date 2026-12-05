@@ -54,6 +54,15 @@ export function MatchEditor({ data, row, candidates, update, confirm, pair, clea
     <div className={styles.fieldRow}>
       <label>Transaction type<select value={match.category} disabled={fixed} onChange={e => {
         const category = e.target.value as Category;
+        if (category === "Bank Loan Return to Director") {
+          confirm({
+            category,
+            note: match.note.trim() || "Bank Loan Return to Director",
+            allocations: [],
+            documents: [],
+          });
+          return;
+        }
         patch({ category, allocations: category === "Transfer" ? [] : match.allocations });
         setRole(category === "Contractor / supplier" ? "Bill or receipt" : category === "Prosper payout" ? "Payout statement" :
           category === "Developer commission" ? "Withholding certificate" : "Other evidence");
@@ -69,6 +78,21 @@ export function MatchEditor({ data, row, candidates, update, confirm, pair, clea
       </select></label><button className={styles.primary} type="button" disabled={!peers.some(other => other.id === peer)}
         onClick={() => pair(peer)}>Confirm both bank entries</button>
       {!peers.length && <p className={styles.warning}>Review the opposite entry for the same amount within 3 days in this month.</p>}</div>
+    ) : match.category === "Bank Loan Return to Director" ? (
+      row.match ? (
+        <p className={styles.caption}>Confirmed as Bank Loan Return to Director — no supporting evidence required.</p>
+      ) : (
+        <>
+          <p className={styles.caption}>No supporting evidence is required for Bank Loan Return to Director.</p>
+          <div className={styles.actions}>
+            <button type="button" className={styles.primary} disabled={!!problem}
+              onClick={() => confirm({ ...match, note: match.note.trim() || "Bank Loan Return to Director", allocations: [], documents: [] })}>
+              Confirm reconciliation
+            </button>
+            {problem && <span className={styles.caption}>{problem}</span>}
+          </div>
+        </>
+      )
     ) : <>
       {!fixed && <div className={styles.lookup}>
         <label>Search {net(row) > 0 ? "invoices" : "expenses"}<input value={search} onChange={e => setSearch(e.target.value)}
@@ -139,18 +163,29 @@ function MoneyField({ label, amount, fixed, change }: { label: string; amount: n
     }} />;
 }
 
-export function ReconciliationList({ data, active, select, onAutoMatch, children }: {
-  data: Month; active: string; select: (id: string) => void; onAutoMatch?: () => void; children: React.ReactNode;
+export function ReconciliationList({ data, active, select, onAutoMatch, invoices = [], onRefreshInvoices, refreshingInvoices, children }: {
+  data: Month; active: string; select: (id: string) => void; onAutoMatch?: () => void;
+  invoices?: Candidate[]; onRefreshInvoices?: () => void; refreshingInvoices?: boolean;
+  children: React.ReactNode;
 }) {
   const [filter, setFilter] = useState("All");
   const reviewed = data.rows.filter(row => row.reviewed && (filter === "All" || row.bank === filter));
   const open = openItems(data);
   const sum = totals(data);
   const unmatchedCount = data.rows.filter(row => row.reviewed && !row.match && !row.draftMatch).length;
+  const invoiceSummary = invoices.length > 0
+    ? invoices.slice(0, 6).map(inv => `${inv.ref} (THB ${baht(inv.amount)})`).join(", ") + (invoices.length > 6 ? ` +${invoices.length - 6} more` : "")
+    : "None loaded yet";
   return <section className={styles.panel} aria-labelledby="reconcile-heading">
     <div className={styles.heading}><div><h3 id="reconcile-heading">Reconcile bank lines</h3>
-      <p>Known invoices, expenses, bank fees and director loan returns match automatically. Click Open line to review or explain any row.</p></div>
+      <p>Known invoices, expenses, bank fees and director loan returns match automatically. Click Open line to review or explain any row.</p>
+      <p className={styles.caption}>Subata Settle invoices ready for matching ({invoices.length}): {invoiceSummary}</p></div>
       <div className={styles.actions}>
+        {onRefreshInvoices && (
+          <button type="button" disabled={refreshingInvoices} onClick={onRefreshInvoices}>
+            {refreshingInvoices ? "Refreshing invoices…" : "Refresh invoices"}
+          </button>
+        )}
         {!data.closed && onAutoMatch && unmatchedCount > 0 && (
           <button type="button" onClick={onAutoMatch}>Auto-match remaining ({unmatchedCount})</button>
         )}

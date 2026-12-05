@@ -8,7 +8,7 @@ export type Candidate = {
   evidenceUrl?: string; pdfUrl?: string;
   payments?: { date: string; amount: number; reference: string; evidenceUrl?: string }[];
 };
-export const categories = ["Prosper payout", "Developer commission", "Contractor / supplier", "Bank fee", "Other", "Transfer"] as const;
+export const categories = ["Prosper payout", "Developer commission", "Contractor / supplier", "Bank fee", "Bank Loan Return to Director", "Other", "Transfer"] as const;
 export type Category = typeof categories[number];
 export type Allocation = {
   id: string; ref: string; kind: Candidate["kind"]; amount: number; face: number;
@@ -194,6 +194,7 @@ export function suggestions(row: BankRow, candidates: Candidate[]) {
     if (candidate.prosper && detail.includes("prosper") && !reason.includes("Counterparty in bank text")) add("Prosper counterparty", 3);
     if (candidate.date && distance(candidate.date, row.date) <= 7) add("Dates within 7 days", 2);
     if (candidate.payments?.some(p => p.amount === amount && p.date === row.date)) add("Recorded collection on bank date", 6);
+    else if (candidate.payments?.some(p => p.date && distance(p.date, row.date) <= 7)) add("Payment date within 7 days", 2);
     if (candidate.payments?.some(p => normalized(p.reference).length >= 4 && detail.includes(normalized(p.reference)))) add("Recorded bank reference", 6);
     return { candidate, reason, score };
   }).filter(x => x.score >= 3).sort((a, b) => b.score - a.score).slice(0, 8);
@@ -342,8 +343,8 @@ export function autoReconcile(rows: BankRow[], candidates: Candidate[]): { rows:
       next[i] = {
         ...row,
         match: {
-          category: "Other",
-          note: "Loan return to Director",
+          category: "Bank Loan Return to Director",
+          note: "Bank Loan Return to Director",
           documents: [],
           allocations: [],
         },
@@ -366,6 +367,9 @@ export function remaining(row: BankRow, match: Match) {
 
 export function matchProblem(row: BankRow, match: Match, rows: BankRow[]) {
   if (match.category === "Transfer") return "Confirm both entries together.";
+  if (match.category === "Bank Loan Return to Director") {
+    return match.allocations.length ? "Bank Loan Return to Director does not use invoice or expense allocations." : "";
+  }
   if (["Prosper payout", "Developer commission"].includes(match.category) && net(row) <= 0) return "This category requires a credit.";
   if (["Contractor / supplier", "Bank fee"].includes(match.category) && net(row) >= 0) return "This category requires a debit.";
   for (const a of match.allocations) {
@@ -388,11 +392,11 @@ export function openItems(data: Month) {
     const match = row.match ?? row.draftMatch;
     if (!row.reviewed) issues.push("Bank row needs review");
     else if (!row.match) {
-      if (!match?.note.trim() && !match?.allocations.length && match?.category !== "Transfer") {
+      if (!match?.note.trim() && !match?.allocations.length && match?.category !== "Transfer" && match?.category !== "Bank Loan Return to Director") {
         issues.push("Missing explanation or confirmed match");
       } else issues.push("Match awaiting confirmation");
     }
-    if (row.reviewed && match && match.category !== "Transfer") {
+    if (row.reviewed && match && match.category !== "Transfer" && match.category !== "Bank Loan Return to Director") {
       const diff = remaining(row, match);
       if (match.allocations.length && diff) issues.push(`Unresolved amount difference: THB ${baht(diff)}`);
       const roles = new Set(match.documents.map(d => d.role));

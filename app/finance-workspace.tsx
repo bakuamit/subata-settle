@@ -81,7 +81,7 @@ const phase2Modules = [
 ] as const;
 
 async function loadIssuedHistory() {
-  const local = savedOnDevice().filter((copy) => copy.issued);
+  const local = savedOnDevice();
   const records = new Map<string, EditableInvoice>();
   let shared = false;
   let rows: BookRow[] = [];
@@ -250,7 +250,10 @@ export function FinanceWorkspace({
     .slice(0, 4);
 
   function navigate(tab: Tab) {
-    if (tab === "reconciliation") setReconciliationOpened(true);
+    if (tab === "reconciliation") {
+      setReconciliationOpened(true);
+      if (loadedOnce && !loading) void refreshAll(false);
+    }
     setMessage("");
     setActive(tab);
   }
@@ -478,8 +481,13 @@ export function FinanceWorkspace({
         <div className={styles.mainColumn}>
           {reconciliationOpened && (
             <div hidden={active !== "reconciliation"}>
-              <BankReconciliation today={today} invoices={invoiceCandidates(ledger, history)}
-                invoiceNotice={loading ? "Loading invoice and ledger records…" : masterMessage || (!loadedOnce ? message : "")} />
+              <BankReconciliation
+                today={today}
+                invoices={invoiceCandidates(ledger, history)}
+                invoiceNotice={loading ? "Loading invoice and ledger records…" : masterMessage || (!loadedOnce ? message : "")}
+                onRefreshInvoices={() => void refreshAll(false)}
+                refreshingInvoices={loading}
+              />
             </div>
           )}
           {active === "overview" && (
@@ -665,6 +673,7 @@ export function FinanceWorkspace({
               initialMode={invoiceMode}
               modeSignal={invoiceModeSignal}
               onModeChange={setInvoiceMode}
+              onDataChanged={() => void refreshAll(false)}
             />
           </div>
 
