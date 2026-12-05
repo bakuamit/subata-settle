@@ -5,16 +5,19 @@ function cleanAmount(value: string) {
 }
 
 const fields = {
-  date: /^(transactiondate|date|valuedate|วันที่|วันที)$/,
-  description: /^(transactiondescription|description|details|narrative|รายการ|รายละเอียด)$/,
-  reference: /^(reference|ref|transactionreference|เลขที่อ้างอิง)$/,
-  debit: /^(debit|debitthb|debitamount|withdrawal|withdrawals|withdrawalamount|moneyout|ถอน|ถอนเงิน|เดบิต)$/,
-  credit: /^(credit|creditthb|creditamount|deposit|deposits|depositamount|moneyin|ฝาก|ฝากเงิน|เครดิต)$/,
-  balance: /^(balance|runningbalance|balanceamount|balancethb|ยอดคงเหลือ|คงเหลือ)$/,
+  date: /^(effectdate|transdate|transactiondate|statementdate|postingdate|date|valuedate|วันที่|วันที)$/,
+  description: /^(transactiondescription|description|details|particulars|narrative|รายการ|รายละเอียด)$/,
+  extraDesc: /^(yourreference|remarks|remark|memo|note)$/,
+  reference: /^(ourreference|bankreference|reference|ref|transactionreference|chequenumber|channel|เลขที่อ้างอิง|ช่องทาง)$/,
+  debit: /^(debit|debitthb|debitamount|withdrawal|withdrawals|withdrawalthb|withdrawalamount|moneyout|ถอน|ถอนเงิน|เดบิต)$/,
+  credit: /^(credit|creditthb|creditamount|deposit|deposits|depositthb|depositamount|moneyin|ฝาก|ฝากเงิน|เครดิต)$/,
+  balance: /^(ledgerbalance|ledgerbalancethb|balance|runningbalance|balanceamount|balancethb|endingbalance|ยอดคงเหลือ|คงเหลือ)$/,
   amount: /^(amount|signedamount|transactionamount)$/,
 };
 
-export async function statementRows(file: File, bank: Bank, source: string): Promise<BankRow[]> {
+const footerMarker = /^(total|totals|total\s+in\b|notes?:?|รวม|ยอดรวม)/i;
+
+export async function statementRows(file: File, bank: Bank, source: string, month?: string): Promise<ScanResult> {
   let matrix: string[][];
   if (/\.xlsx$/i.test(file.name)) {
     const { default: ExcelJS } = await import("exceljs");
@@ -39,17 +42,60 @@ export async function statementRows(file: File, bank: Bank, source: string): Pro
   });
   if (header < 0) throw Error("Import needs Date and Debit/Credit or signed Amount headers. Use manual entry for this statement.");
   const keys = matrix[header].map(value => value.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, ""));
-  return matrix.slice(header + 1).filter(values => values.some(value => value.trim())).map(values => {
+  const uobRecordCol = keys[0] === "d1";
+  const findCol = (pattern: RegExp) => keys.findIndex(k => pattern.test(k));
+  const dateIdx = [
+    findCol(/^effectdate$/),
+    findCol(/^(date|transactiondate|statementdate|postingdate)$/),
+    findCol(/^valuedate$/),
+    findCol(/^transdate$/),
+    findCol(fields.date),
+  ].find(i => i >= 0) ?? -1;
+  const extraDescIdxs = keys.map((k, i) => fields.extraDesc.test(k) ? i : -1).filter(i => i >= 0);
+  const refIdx = [
+    findCol(/^(ourreference|bankreference|transactionreference|reference|ref|เลขที่อ้างอิง)$/),
+    findCol(/^channel$/),
+    findCol(fields.reference),
+  ].find(i => i >= 0) ?? -1;
+
+  const rows: BankRow[] = [];
+  for (const values of matrix.slice(header + 1)) {
+    if (!values.some(value => value.trim())) continue;
+    const firstCell = (values[0] ?? "").trim();
+    if (uobRecordCol) {
+      if (/^T$/i.test(firstCell)) break;
+      if (!/^D2$/i.test(firstCell)) continue;
+    }
     const get = (key: keyof typeof fields) => values[keys.findIndex(k => fields[key].test(k))]?.trim() ?? "";
-    const date = dateISO(get("date"));
+    const rawDate = dateIdx >= 0 ? (values[dateIdx] ?? "").trim() : get("date");
+    const date = dateISO(rawDate);
+    const nonEmptyText = values.map(v => v.trim()).filter(Boolean);
+    if (!date && nonEmptyText.some(cell => footerMarker.test(cell))) break;
+
     const amount = cleanAmount(get("amount"));
-    return {
-      ...blankRow(bank, source), date, description: get("description") || (date ? "" : values.join(" ").slice(0, 240)),
-      reference: get("reference"), debit: cleanAmount(get("debit")) || (amount.startsWith("-") ? amount.slice(1) : ""),
-      credit: cleanAmount(get("credit")) || (!amount.startsWith("-") ? amount : ""), balance: cleanAmount(get("balance")),
-      flagged: !date,
-    };
-  });
+    const debit = clearZeroAmount(cleanAmount(get("debit")) || (amount.startsWith("-") ? amount.slice(1) : ""));
+    const credit = clearZeroAmount(cleanAmount(get("credit")) || (!amount.startsWith("-") ? amount : ""));
+    const balance = cleanAmount(get("balance"));
+    if (!date && !debit && !credit) continue;
+
+    const baseDesc = get("description");
+    const extras = extraDescIdxs.map(i => (values[i] ?? "").trim()).filter(Boolean);
+    const description = ([baseDesc, ...extras].filter(Boolean).join(" · ") || (date ? "" : values.join(" "))).slice(0, 240);
+    const reference = (refIdx >= 0 ? (values[refIdx] ?? "").trim() : get("reference")).slice(0, 180);
+
+    rows.push({
+      ...blankRow(bank, source),
+      date,
+      description,
+      reference,
+      debit,
+      credit,
+      balance,
+      flagged: !date || (!debit && !credit),
+    });
+  }
+  const ordered = isDescendingOrder(rows) ? rows.reverse() : rows;
+  return filterByMonth(ordered, month);
 }
 
 export type OcrWord = { text: string; x0: number; y0: number; x1: number; y1: number };

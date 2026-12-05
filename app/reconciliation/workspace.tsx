@@ -202,6 +202,8 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
       const local: Record<string, LocalFile> = {};
       const imported: BankRow[] = [];
       const warnings: string[] = [];
+      let skippedTotal = 0;
+      let outsideOnly = false;
       for (const file of incoming) {
         const extension = file.name.split(".").at(-1)?.toLowerCase();
         const table = extension === "csv" || extension === "xlsx";
@@ -216,7 +218,10 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
         if (table) {
           try {
             const { statementRows } = await import("./import");
-            imported.push(...await statementRows(file, bank, key));
+            const result = await statementRows(file, bank, key, month);
+            imported.push(...result.rows);
+            skippedTotal += result.skippedOutsideMonth;
+            if (result.outsideMonthOnly) outsideOnly = true;
           } catch (err) {
             warnings.push(`${file.name}: ${messageFor(err)}`);
           }
@@ -230,6 +235,14 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
           rows: [...current.rows.filter(row => row.source !== replace?.key), ...imported],
         }));
         if (selectedSource === replace?.key) setSelectedSource(next[0].key);
+        if (imported.length) {
+          const note = skippedTotal
+            ? ` (${skippedTotal} outside ${month} skipped)`
+            : outsideOnly
+              ? ` (dates are outside ${month} — check Statement month)`
+              : "";
+          setStatus(`Imported ${imported.length} rows for ${bank}${note}. Open Review to confirm them.`);
+        }
       }
       if (warnings.length) setError(warnings.join(" "));
     });

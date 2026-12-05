@@ -76,7 +76,10 @@ function validISO(year: number, month: number, day: number) {
 }
 
 export function dateISO(value: string): string {
-  const text = value.trim().replace(/[๐-๙]/g, char => String(char.charCodeAt(0) - 3664));
+  const text = value.trim()
+    .replace(/[๐-๙]/g, char => String(char.charCodeAt(0) - 3664))
+    .replace(/\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?$/i, "")
+    .trim();
   const iso = /^(\d{4})-(\d\d?)-(\d\d?)$/.exec(text);
   if (iso) return validISO(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   const local = /^(\d\d?)[/.-](\d\d?)[/.-](\d{4})$/.exec(text);
