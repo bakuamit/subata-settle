@@ -81,12 +81,25 @@ export function BankSources({ data, files, previews, add, remove, preview, scan,
             <label>Closing balance<input inputMode="decimal" value={account.closing} disabled={data.closed}
               onChange={e => setAccount(bank, { closing: e.target.value, verified: false })} placeholder="If visible" /></label>
           </div>
-          <label className={styles.check}><input type="checkbox" checked={account.verified}
-            disabled={data.closed || statements.length === 0 || !data.rows.some(r => r.bank === bank && r.reviewed)}
-            onChange={e => setAccount(bank, { verified: e.target.checked })} />
-            I checked the statement covers the entire month
-          </label>
-          {!account.verified && <p className={styles.warning}>Full-month coverage needs verification before closing.</p>}
+          {(() => {
+            const hasReviewed = data.rows.some(r => r.bank === bank && r.reviewed);
+            const canVerify = !data.closed && statements.length > 0 && hasReviewed;
+            return <>
+              <label className={styles.check}><input type="checkbox" checked={account.verified}
+                disabled={!canVerify}
+                onChange={e => setAccount(bank, { verified: e.target.checked })} />
+                I checked the statement covers the entire month
+              </label>
+              {!data.closed && !canVerify && (
+                <p className={styles.caption}>
+                  {statements.length === 0
+                    ? "Upload a CSV or screenshot for this bank first to enable this check."
+                    : "Run Read with OCR and confirm at least one row in Review (or upload a CSV) to enable this check."}
+                </p>
+              )}
+              {!account.verified && <p className={styles.warning}>Full-month coverage needs verification before closing.</p>}
+            </>;
+          })()}
           {account.verified && !account.opening && !account.closing && !data.rows.some(r => r.bank === bank && r.reviewed && r.balance) &&
             <p className={styles.caption}>No visible balances to compare.</p>}
           {balanceIssues(data, bank).map((issue, i) => <p className={styles.warning} key={i}>{issue}</p>)}
@@ -98,19 +111,23 @@ export function BankSources({ data, files, previews, add, remove, preview, scan,
 
 type ReviewProps = {
   month: string; data: Month; add: (bank: Bank) => void; patch: (id: string, edit: Partial<BankRow>) => void;
-  approve: (row: BankRow) => void; remove: (row: BankRow) => void; revise: (row: BankRow) => void;
+  approve: (row: BankRow) => void; approveAll: () => void; remove: (row: BankRow) => void; revise: (row: BankRow) => void;
   move: (row: BankRow, delta: number) => void; selectSource: (key: string) => void;
   sourceName: (key: string) => string; selectedSource: string; original: ReactNode;
 };
 
-export function StatementReview({ month, data, add, patch, approve, remove, revise, move, selectSource,
+export function StatementReview({ month, data, add, patch, approve, approveAll, remove, revise, move, selectSource,
   sourceName, selectedSource, original }: ReviewProps) {
   const potentialOverlap = overlaps(data.rows);
+  const readyCount = data.rows.filter(row => !row.reviewed && !rowProblem(row, month) && (!potentialOverlap.has(row.id) || row.overlapReviewed)).length;
   return <section className={styles.panel} aria-labelledby="review-heading">
     <div className={styles.heading}><div><h3 id="review-heading">Review bank entries</h3>
-      <p>Compare each proposal with the source. Review dates in order and keep same-day entries in statement order.</p></div>
-      {!data.closed && <div className={styles.actions}>{banks.map(bank => <button key={bank} type="button"
-        disabled={data.accounts[bank].inactive} onClick={() => add(bank)}>Add {bank} row</button>)}</div>}
+      <p>CSV/Excel rows auto-confirm on import. For screenshots or edits, review each row and confirm.</p></div>
+      {!data.closed && <div className={styles.actions}>
+        {readyCount > 0 && <button type="button" className={styles.primary} onClick={approveAll}>Confirm all valid rows ({readyCount})</button>}
+        {banks.map(bank => <button key={bank} type="button"
+          disabled={data.accounts[bank].inactive} onClick={() => add(bank)}>Add {bank} row</button>)}
+      </div>}
     </div>
     {original}
     {data.rows.length === 0 ? <p className={styles.caption}>Paste a screenshot, import a statement or add a row to begin.</p> :

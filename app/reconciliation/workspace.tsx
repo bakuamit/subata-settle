@@ -177,11 +177,11 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
   }
 
   function removeSource(source: Statement) {
-    if (data.rows.some(row => row.source === source.key && row.reviewed)) {
-      setError("Correct or remove the reviewed rows tied to this source before removing it.");
+    if (data.rows.some(row => row.source === source.key && row.match)) {
+      setError("Clear the confirmed reconciliation matches tied to this source before removing it.");
       return;
     }
-    if (data.rows.some(row => row.source === source.key) && !window.confirm("Remove this source and its unreviewed rows?")) return;
+    if (data.rows.some(row => row.source === source.key) && !window.confirm("Remove this source and its rows?")) return;
     if (selectedSource === source.key) setSelectedSource("");
     edit(current => ({
       ...current, statements: current.statements.filter(s => s.key !== source.key),
@@ -191,12 +191,12 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
 
   function addSources(bank: Bank, incoming: File[], replace?: Statement) {
     if (!incoming.length) return;
-    if (replace && data.rows.some(row => row.source === replace.key && row.reviewed)) {
-      setError("Correct or remove reviewed rows tied to this source before replacing it.");
+    if (replace && data.rows.some(row => row.source === replace.key && row.match)) {
+      setError("Clear confirmed reconciliation matches tied to this source before replacing it.");
       return;
     }
     if (replace && data.rows.some(row => row.source === replace.key) &&
-        !window.confirm("Replace this source and discard its unreviewed rows?")) return;
+        !window.confirm("Replace this source and discard its rows?")) return;
     void withTask("Adding bank sources…", async () => {
       const next: Statement[] = [];
       const local: Record<string, LocalFile> = {};
@@ -229,19 +229,31 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
       }
       if (next.length) {
         setFiles(current => ({ ...current, ...local }));
-        edit(current => ({
-          ...current, accounts: invalidate(current, bank),
-          statements: [...current.statements.filter(s => s.key !== replace?.key), ...next],
-          rows: [...current.rows.filter(row => row.source !== replace?.key), ...imported],
-        }));
+        edit(current => {
+          const kept = current.rows.filter(row => row.source !== replace?.key);
+          const merged = [...kept, ...imported];
+          const overlapIds = overlaps(merged);
+          const importedIds = new Set(imported.map(r => r.id));
+          return {
+            ...current,
+            accounts: invalidate(current, bank),
+            statements: [...current.statements.filter(s => s.key !== replace?.key), ...next],
+            rows: merged.map(row => (importedIds.has(row.id) && overlapIds.has(row.id)) ? { ...row, reviewed: false } : row),
+          };
+        });
         if (selectedSource === replace?.key) setSelectedSource(next[0].key);
         if (imported.length) {
+          const confirmed = imported.filter(r => r.reviewed).length;
           const note = skippedTotal
             ? ` (${skippedTotal} outside ${month} skipped)`
             : outsideOnly
               ? ` (dates are outside ${month} — check Statement month)`
               : "";
-          setStatus(`Imported ${imported.length} rows for ${bank}${note}. Open Review to confirm them.`);
+          setStatus(
+            confirmed === imported.length
+              ? `Imported and confirmed ${imported.length} rows for ${bank}${note}. Ready to reconcile.`
+              : `Imported ${imported.length} rows for ${bank}${note} (${confirmed} confirmed). Check remaining rows in Review.`
+          );
         }
       }
       if (warnings.length) setError(warnings.join(" "));
@@ -312,6 +324,22 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
       ...current, rows: current.rows.map(r => r.id === row.id ? { ...r, reviewed: true } : r),
       accounts: invalidate(current, row.bank),
     }));
+  }
+
+  function approveAll() {
+    const overlapIds = overlaps(data.rows);
+    edit(current => {
+      const changedBanks = new Set<Bank>();
+      const rows = current.rows.map(row => {
+        if (row.reviewed || rowProblem(row, month) || (overlapIds.has(row.id) && !row.overlapReviewed)) return row;
+        changedBanks.add(row.bank);
+        return { ...row, reviewed: true };
+      });
+      if (!changedBanks.size) return current;
+      let accounts = current.accounts;
+      for (const bank of changedBanks) accounts = { ...accounts, [bank]: { ...accounts[bank], verified: false } };
+      return { ...current, rows, accounts };
+    });
   }
 
   function revokeRow(row: BankRow, remove: boolean) {
@@ -447,7 +475,7 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
         add={addSources} remove={removeSource} preview={s => viewKey(s.key)} scan={scan} view={viewKey}
         setAccount={(bank, change) => edit(current => ({ ...current, accounts: { ...current.accounts, [bank]: { ...current.accounts[bank], ...change } } }))} />}
       {phase === "review" && <StatementReview month={month} data={data} add={addManual} patch={patchRow} approve={approve}
-        remove={row => revokeRow(row, true)} revise={row => revokeRow(row, false)} move={moveRow}
+        approveAll={approveAll} remove={row => revokeRow(row, true)} revise={row => revokeRow(row, false)} move={moveRow}
         selectSource={viewKey} sourceName={sourceName} selectedSource={selectedSource}
         original={activeSource && <div className={styles.original}>
           <div className={styles.heading}><strong>{sourceName(activeSource.key)}</strong>

@@ -1,4 +1,4 @@
-import { blankRow, dateISO, type Bank, type BankRow } from "./model";
+import { blankRow, dateISO, rowProblem, type Bank, type BankRow } from "./model";
 
 function cleanAmount(value: string) {
   return value.trim().replace(/[฿,]/g, "").replace(/[๐-๙]/g, digit => String(digit.charCodeAt(0) - 3664)).replace(/^[-–—]$/, "");
@@ -95,7 +95,11 @@ export async function statementRows(file: File, bank: Bank, source: string, mont
     });
   }
   const ordered = isDescendingOrder(rows) ? rows.reverse() : rows;
-  return filterByMonth(ordered, month);
+  const filtered = filterByMonth(ordered, month);
+  return {
+    ...filtered,
+    rows: filtered.rows.map(row => (month && !rowProblem(row, month)) ? { ...row, reviewed: true } : row),
+  };
 }
 
 export type OcrWord = { text: string; x0: number; y0: number; x1: number; y1: number };
