@@ -1,4 +1,4 @@
-import { banks, balanceIssues, cents, openItems, remaining, totals, type Evidence, type Month, type BankRow } from "./model";
+import { banks, balanceIssues, cents, formatDMY, openItems, remaining, totals, type Evidence, type Month, type BankRow } from "./model";
 
 const amount = (value: string) => value ? (cents(value, true) ?? 0) / 100 : null;
 const safeName = (name: string) => name.replace(/[^\p{L}\p{N} ._()-]/gu, "_").replace(/^\.+/, "").slice(0, 130) || "document";
@@ -67,7 +67,7 @@ export async function accountantPack(month: string, data: Month, read: ReadFile)
   }), [3, 4, 5, 6, 7, 8, 9, 10]);
   const fields = ["Transaction ID", "Bank", "Date", "Description", "Reference", "Debit THB", "Credit THB",
     "Balance THB", "Source ID", "Status", "Category", "Peer ID", "Note", "Remaining THB"];
-  const values = (row: BankRow) => [row.id, row.bank, row.date, row.description, row.reference,
+  const values = (row: BankRow) => [row.id, row.bank, formatDMY(row.date), row.description, row.reference,
     row.reviewed ? amount(row.debit) : row.debit, row.reviewed ? amount(row.credit) : row.credit,
     row.reviewed ? amount(row.balance) : row.balance, row.source, !row.reviewed ? "Review" : row.match ? "Confirmed" : "Open",
     row.match?.category, row.match?.peer, (row.match ?? row.draftMatch)?.note,
@@ -79,7 +79,7 @@ export async function accountantPack(month: string, data: Month, read: ReadFile)
       row.id, a.ref, a.kind, a.amount / 100, a.withholding / 100,
       a.withholding ? a.certified || row.match.documents.some(d => d.role === "Withholding certificate") ? "Recorded" : "Pending" : "",
     ])), [4, 5]);
-  sheet("Open items", ["Transaction ID", "Bank", "Date", "Issue"], openItems(data).map(({ row, issue }) => [row.id, row.bank, row.date, issue]));
+  sheet("Open items", ["Transaction ID", "Bank", "Date", "Issue"], openItems(data).map(({ row, issue }) => [row.id, row.bank, formatDMY(row.date), issue]));
   const evidenceHeaders = ["Transaction ID", "Role", "File ID", "Filename", "Path in pack", "Retrieval issue"];
   sheet("Evidence", evidenceHeaders, manifest);
   sheet("Unavailable evidence", evidenceHeaders, manifest.filter(record => record[5]));

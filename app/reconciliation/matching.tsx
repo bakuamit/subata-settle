@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import {
-  baht, blankMatch, categories, cents, matchProblem, net, openItems, remaining, suggestions, totals, transferPeers,
+  baht, blankMatch, categories, cents, formatDMY, matchProblem, net, openItems, remaining, suggestions, totals, transferPeers,
   type BankRow, type Candidate, type Category, type Evidence, type Match, type Month,
 } from "./model";
 import styles from "./reconciliation.module.css";
@@ -23,7 +23,7 @@ export function MatchEditor({ data, row, candidates, update, confirm, pair, clea
   const fixed = !!row.match || data.closed;
   const suggested = suggestions(row, candidates);
   const searchResults = search.trim() ? candidates.filter(candidate => candidate.kind === (net(row) > 0 ? "invoice" : "expense") &&
-    [candidate.name, candidate.ref, candidate.date, baht(candidate.amount)].some(f => f.toLowerCase().includes(search.trim().toLowerCase())))
+    [candidate.name, candidate.ref, candidate.date, formatDMY(candidate.date), baht(candidate.amount)].some(f => f.toLowerCase().includes(search.trim().toLowerCase())))
     .slice(0, 12).map(candidate => ({ candidate, reason: ["Manual search result"] })) : suggested;
   const diff = remaining(row, match);
   const peers = transferPeers(row, data.rows);
@@ -37,6 +37,7 @@ export function MatchEditor({ data, row, candidates, update, confirm, pair, clea
     const category: Category = candidate.kind === "expense" ? "Contractor / supplier" : candidate.prosper ? "Prosper payout" : "Developer commission";
     patch({
       category,
+      note: match.note || `${candidate.name} · ${candidate.ref}`,
       allocations: [...match.allocations, {
         id: candidate.id, ref: candidate.ref, kind: candidate.kind, face: candidate.amount,
         amount: Math.max(0, Math.min(diff, available)), withholding: 0, supported, withholdingLimit: candidate.withholding, certified: !!candidate.certified,
@@ -46,7 +47,7 @@ export function MatchEditor({ data, row, candidates, update, confirm, pair, clea
   }
 
   return <div className={styles.editor}>
-    <div className={styles.heading}><div><h4>{row.bank} · {row.date} · THB {baht(net(row))}</h4>
+    <div className={styles.heading}><div><h4>{row.bank} · {formatDMY(row.date)} · THB {baht(net(row))}</h4>
       <p>{row.description || row.reference} · <small>{row.id}</small></p></div>
       {row.match && !data.closed && <button type="button" onClick={clear}>{row.match.peer ? "Unpair transfer" : "Edit confirmed match"}</button>}
     </div>
@@ -64,7 +65,7 @@ export function MatchEditor({ data, row, candidates, update, confirm, pair, clea
       row.match ? <p>Paired with {row.match.peer}. Both entries are excluded from income and expense.</p> :
       <div className={styles.fieldRow}><label>Opposite bank entry<select value={peer} onChange={e => setPeer(e.target.value)}>
         <option value="">Choose a reviewed opposite entry</option>
-        {peers.map(other => <option key={other.id} value={other.id}>{other.bank} · {other.date} · {baht(net(other))} · {other.description}</option>)}
+        {peers.map(other => <option key={other.id} value={other.id}>{other.bank} · {formatDMY(other.date)} · {baht(net(other))} · {other.description}</option>)}
       </select></label><button className={styles.primary} type="button" disabled={!peers.some(other => other.id === peer)}
         onClick={() => pair(peer)}>Confirm both bank entries</button>
       {!peers.length && <p className={styles.warning}>Review the opposite entry for the same amount within 3 days in this month.</p>}</div>
@@ -76,9 +77,10 @@ export function MatchEditor({ data, row, candidates, update, confirm, pair, clea
         {searchResults.length > 0 && <ul className={styles.results}>{searchResults.map(({ candidate, reason }) => {
           const linked = candidate.evidenceUrl ?? candidate.payments?.find(p => p.amount === Math.abs(net(row)) && p.date === row.date)?.evidenceUrl;
           return <li key={candidate.id}><div><strong>{candidate.ref} · {candidate.name}</strong>
-            <span>{candidate.date || "No date"} · THB {baht(candidate.amount)}{candidate.prosper ? " · 78% owner share" : ""}</span>
+            <span>{candidate.date ? formatDMY(candidate.date) : "No date"} · THB {baht(candidate.amount)}{candidate.prosper ? " · 78% owner share" : ""}</span>
             <small>{reason.join(" · ")}</small></div><div className={styles.actions}>
             <button type="button" onClick={() => add(candidate)} disabled={match.allocations.some(a => a.id === candidate.id)}>Allocate</button>
+            {candidate.pdfUrl && <button type="button" onClick={() => link(candidate.pdfUrl!, "Invoice")}>Copy invoice PDF</button>}
             {linked && <button type="button" onClick={() => link(linked, candidate.kind === "expense" ? "Bill or receipt" : candidate.prosper ? "Payout statement" : "Other evidence")}>Copy linked evidence</button>}
             </div></li>;
         })}</ul>}
@@ -137,19 +139,25 @@ function MoneyField({ label, amount, fixed, change }: { label: string; amount: n
     }} />;
 }
 
-export function ReconciliationList({ data, active, select, children }: {
-  data: Month; active: string; select: (id: string) => void; children: React.ReactNode;
+export function ReconciliationList({ data, active, select, onAutoMatch, children }: {
+  data: Month; active: string; select: (id: string) => void; onAutoMatch?: () => void; children: React.ReactNode;
 }) {
   const [filter, setFilter] = useState("All");
   const reviewed = data.rows.filter(row => row.reviewed && (filter === "All" || row.bank === filter));
   const open = openItems(data);
   const sum = totals(data);
+  const unmatchedCount = data.rows.filter(row => row.reviewed && !row.match && !row.draftMatch).length;
   return <section className={styles.panel} aria-labelledby="reconcile-heading">
     <div className={styles.heading}><div><h3 id="reconcile-heading">Reconcile bank lines</h3>
-      <p>Select a reviewed bank line to allocate, pair or explain it.</p></div>
-      <label>Bank filter<select value={filter} onChange={e => setFilter(e.target.value)}>
-        <option value="All">Both banks</option><option>BBL</option><option>UOB</option>
-      </select></label>
+      <p>Known invoices, expenses, bank fees and director loan returns match automatically. Click Open line to review or explain any row.</p></div>
+      <div className={styles.actions}>
+        {!data.closed && onAutoMatch && unmatchedCount > 0 && (
+          <button type="button" onClick={onAutoMatch}>Auto-match remaining ({unmatchedCount})</button>
+        )}
+        <label>Bank filter<select value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="All">Both banks</option><option>BBL</option><option>UOB</option>
+        </select></label>
+      </div>
     </div>
     <dl className={styles.metrics}>
       <div><dt>Reviewed credits</dt><dd>THB {baht(sum.credit)}</dd></div>
@@ -158,21 +166,26 @@ export function ReconciliationList({ data, active, select, children }: {
       <div><dt>Confirmed expenses</dt><dd>THB {baht(sum.expense)}</dd></div>
       <div><dt>Unmatched movements</dt><dd>THB {baht(sum.unmatched)}</dd></div>
     </dl>
-    {!reviewed.length ? <p className={styles.caption}>Confirm a bank row on the Review screen first.</p> :
+    {!reviewed.length ? <p className={styles.caption}>Upload a CSV statement on Bank sources (or confirm rows in Review) first.</p> :
       <div className={styles.scroll}><table><thead><tr>
-        <th>Bank</th><th>Date</th><th>Bank description</th><th>Net THB</th><th>Status</th><th />
-      </tr></thead><tbody>{reviewed.map(row => <tr key={row.id}>
-        <td>{row.bank}</td><td>{row.date}</td><td>{row.description || row.reference}</td><td>{baht(net(row))}</td>
-        <td>{row.match ? row.match.category : row.draftMatch ? "Draft match" : "Unmatched"}</td>
-        <td><button type="button" aria-pressed={active === row.id} onClick={() => select(row.id)}>Open line</button></td>
-      </tr>)}</tbody></table></div>}
+        <th>Bank</th><th>Date</th><th>Bank description</th><th>Net THB</th><th>Status</th><th>Matched to / Note</th><th />
+      </tr></thead><tbody>{reviewed.map(row => {
+        const activeMatch = row.match ?? row.draftMatch;
+        const summary = activeMatch?.note || activeMatch?.allocations.map(a => a.ref).join(", ") || "";
+        return <tr key={row.id}>
+          <td>{row.bank}</td><td>{formatDMY(row.date)}</td><td>{row.description || row.reference}</td><td>{baht(net(row))}</td>
+          <td>{row.match ? `Matched · ${row.match.category}` : row.draftMatch ? "Draft match" : "Unmatched"}</td>
+          <td>{summary || "—"}</td>
+          <td><button type="button" aria-pressed={active === row.id} onClick={() => select(row.id)}>Open line</button></td>
+        </tr>;
+      })}</tbody></table></div>}
     {children}
     <h4>Open items across both banks ({open.length})</h4>
     {!open.length ? <p className={styles.caption}>No open items in the current draft.</p> :
       <div className={styles.scroll}><table><thead><tr><th>Bank</th><th>Bank line</th><th>Issue</th></tr></thead>
         <tbody>{open.map(({ row, issue }) => <tr key={row.id + issue}><td>{row.bank}</td>
-          <td>{row.reviewed ? <button type="button" onClick={() => select(row.id)}>{row.date} · {row.description || row.reference}</button> :
-            `${row.date || "Undated"} · ${row.description || row.reference || "Pending row"}`}</td><td>{issue}</td></tr>)}</tbody>
+          <td>{row.reviewed ? <button type="button" onClick={() => select(row.id)}>{formatDMY(row.date)} · {row.description || row.reference}</button> :
+            `${row.date ? formatDMY(row.date) : "Undated"} · ${row.description || row.reference || "Pending row"}`}</td><td>{issue}</td></tr>)}</tbody>
       </table></div>}
   </section>;
 }

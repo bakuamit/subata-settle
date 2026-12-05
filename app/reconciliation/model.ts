@@ -4,7 +4,8 @@ export type Evidence = { id: string; name: string; mime: string; size: number };
 export type Statement = { key: string; bank: Bank; evidence?: Evidence };
 export type Candidate = {
   id: string; kind: "invoice" | "expense"; name: string; date: string; ref: string;
-  amount: number; withholding: number; certified?: boolean; prosper?: boolean; evidenceUrl?: string;
+  amount: number; withholding: number; received?: number; certified?: boolean; prosper?: boolean;
+  evidenceUrl?: string; pdfUrl?: string;
   payments?: { date: string; amount: number; reference: string; evidenceUrl?: string }[];
 };
 export const categories = ["Prosper payout", "Developer commission", "Contractor / supplier", "Bank fee", "Other", "Transfer"] as const;
@@ -133,6 +134,26 @@ export function overlaps(rows: BankRow[]) {
   return warnings;
 }
 
+export function formatDMY(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : iso;
+}
+
+export function inferredBalances(rows: BankRow[], bank: Bank): { opening: string; closing: string } {
+  const withBalance = rows
+    .filter(r => r.bank === bank && cents(r.balance, true) !== null)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (!withBalance.length) return { opening: "", closing: "" };
+  const first = withBalance[0];
+  const last = withBalance[withBalance.length - 1];
+  const firstBal = cents(first.balance, true)!;
+  const lastBal = cents(last.balance, true)!;
+  return {
+    opening: baht(firstBal - net(first)),
+    closing: baht(lastBal),
+  };
+}
+
 export function balanceIssues(data: Month, bank: Bank) {
   const { inactive, opening, closing } = data.accounts[bank];
   if (inactive) return [];
@@ -144,7 +165,7 @@ export function balanceIssues(data: Month, bank: Bank) {
     const actual = cents(row.balance, true);
     if (balance !== null) {
       balance += net(row);
-      if (actual !== null && balance !== actual) issues.push(`${row.date} · ${row.description || row.reference}: expected ${baht(balance)}, saw ${baht(actual)}.`);
+      if (actual !== null && balance !== actual) issues.push(`${formatDMY(row.date)} · ${row.description || row.reference}: expected ${baht(balance)}, saw ${baht(actual)}.`);
     }
     if (actual !== null) balance = actual;
   }
@@ -161,18 +182,177 @@ export function suggestions(row: BankRow, candidates: Candidate[]) {
     let score = 0;
     const add = (why: string, points: number) => { reason.push(why); score += points; };
     const amount = Math.abs(net(row));
+    const afterWht = candidate.withholding ? candidate.amount - candidate.withholding : candidate.amount;
     if (amount === candidate.amount) add("Exact amount", 5);
-    else if (candidate.withholding && amount === candidate.amount - candidate.withholding) add("Exact after invoice withholding", 5);
+    else if (candidate.withholding && amount === afterWht) add("Exact after invoice withholding", 5);
+    else if (candidate.received && amount === candidate.received) add("Exact recorded bank receipt", 6);
+    else if (candidate.withholding && afterWht > amount && afterWht - amount <= 5000) add("Matches invoice net (small bank charge)", 4);
     const ref = normalized(candidate.ref);
     const name = normalized(candidate.name);
     if (ref.length >= 4 && detail.includes(ref)) add("Reference in bank text", 6);
     if (name.length >= 3 && detail.includes(name)) add("Counterparty in bank text", 3);
     if (candidate.prosper && detail.includes("prosper") && !reason.includes("Counterparty in bank text")) add("Prosper counterparty", 3);
-    if (distance(candidate.date, row.date) <= 7) add("Dates within 7 days", 2);
+    if (candidate.date && distance(candidate.date, row.date) <= 7) add("Dates within 7 days", 2);
     if (candidate.payments?.some(p => p.amount === amount && p.date === row.date)) add("Recorded collection on bank date", 6);
     if (candidate.payments?.some(p => normalized(p.reference).length >= 4 && detail.includes(normalized(p.reference)))) add("Recorded bank reference", 6);
     return { candidate, reason, score };
   }).filter(x => x.score >= 3).sort((a, b) => b.score - a.score).slice(0, 8);
+}
+
+const bankFeePattern = /\b(i-?banking\s*fee|commission\s*charges?|svc\s*chg|service\s*charge|bank\s*(?:fee|charges?)|transfer\s*fee|interbank\s*fee|charge|fee)\b/i;
+const directorLoanPattern = /loan\s*return|return\s*(?:to|of)\s*director|director\s*loan|repay(?:ment)?\s*(?:to)?\s*director/i;
+
+export function autoReconcile(rows: BankRow[], candidates: Candidate[]): { rows: BankRow[]; matchedCount: number } {
+  const next = rows.map(r => ({ ...r }));
+  let matchedCount = 0;
+
+  const allocatedFor = (candidateId: string) =>
+    next.flatMap(r => r.match?.allocations ?? [])
+      .filter(a => a.id === candidateId)
+      .reduce((sum, a) => sum + a.amount + a.withholding, 0);
+
+  const whtFor = (candidateId: string) =>
+    next.flatMap(r => r.match?.allocations ?? [])
+      .filter(a => a.id === candidateId)
+      .reduce((sum, a) => sum + a.withholding, 0);
+
+  // 1. Match credits against approved invoices & sales records
+  for (let i = 0; i < next.length; i++) {
+    const row = next[i];
+    if (!row.reviewed || row.match || row.draftMatch || net(row) <= 0) continue;
+    const amount = net(row);
+    const ranked = suggestions(row, candidates).filter(({ candidate }) => {
+      const available = candidate.amount - allocatedFor(candidate.id);
+      if (available < amount) return false;
+      const afterWht = candidate.withholding ? candidate.amount - candidate.withholding : candidate.amount;
+      const exactHit =
+        amount === candidate.amount ||
+        (candidate.withholding > 0 && amount === afterWht) ||
+        (candidate.received != null && amount === candidate.received) ||
+        candidate.payments?.some(p => p.amount === amount);
+      return Boolean(exactHit);
+    });
+    if (!ranked.length) continue;
+    // Only auto-match if there is a clear winner (single candidate or strictly higher score)
+    if (ranked.length > 1 && ranked[0].score === ranked[1].score) continue;
+    const candidate = ranked[0].candidate;
+    const category: Category = candidate.prosper ? "Prosper payout" : "Developer commission";
+    const remainingWht = Math.max(0, candidate.withholding - whtFor(candidate.id));
+    const appliedWht = category === "Developer commission" && remainingWht > 0 && amount < candidate.amount
+      ? Math.min(remainingWht, candidate.amount - amount)
+      : 0;
+    const bankDiff = category === "Developer commission" && appliedWht > 0
+      ? (candidate.amount - appliedWht) - amount
+      : 0;
+    const note = bankDiff > 0
+      ? `${candidate.name} · ${candidate.ref} (THB ${baht(bankDiff)} bank charge)`
+      : `${candidate.name} · ${candidate.ref}`;
+    const proposed: Match = {
+      category,
+      note,
+      documents: [],
+      allocations: [{
+        id: candidate.id,
+        ref: candidate.ref,
+        kind: candidate.kind,
+        face: candidate.amount,
+        amount,
+        withholding: appliedWht,
+        supported: remainingWht,
+        withholdingLimit: candidate.withholding,
+        certified: !!candidate.certified,
+      }],
+    };
+    if (!matchProblem(row, proposed, next)) {
+      next[i] = { ...row, match: proposed };
+      matchedCount++;
+    }
+  }
+
+  // 2. Match debits against Finance Master THB expenses (exact amount + close date or vendor match)
+  for (let i = 0; i < next.length; i++) {
+    const row = next[i];
+    if (!row.reviewed || row.match || row.draftMatch || net(row) >= 0) continue;
+    const amount = Math.abs(net(row));
+    const ranked = suggestions(row, candidates).filter(({ candidate, score }) => {
+      const available = candidate.amount - allocatedFor(candidate.id);
+      return available >= amount && amount === candidate.amount && score >= 7;
+    });
+    if (!ranked.length) continue;
+    if (ranked.length > 1 && ranked[0].score === ranked[1].score) continue;
+    const candidate = ranked[0].candidate;
+    const proposed: Match = {
+      category: "Contractor / supplier",
+      note: candidate.name || row.description || candidate.ref,
+      documents: [],
+      allocations: [{
+        id: candidate.id,
+        ref: candidate.ref,
+        kind: candidate.kind,
+        face: candidate.amount,
+        amount,
+        withholding: 0,
+        supported: 0,
+        withholdingLimit: 0,
+        certified: false,
+      }],
+    };
+    if (!matchProblem(row, proposed, next)) {
+      next[i] = { ...row, match: proposed };
+      matchedCount++;
+    }
+  }
+
+  // 3. Pair clear cross-bank internal transfers (UOB <-> BBL, exact opposite amount within 3 days)
+  for (let i = 0; i < next.length; i++) {
+    const row = next[i];
+    if (!row.reviewed || row.match || row.draftMatch || !net(row)) continue;
+    const peers = transferPeers(row, next).filter(p => !p.draftMatch);
+    if (peers.length !== 1) continue;
+    const peer = peers[0];
+    const combinedText = `${row.description} ${row.reference} ${peer.description} ${peer.reference}`;
+    if (!/\b(transfer|trf|smart|uob|bbl)\b/i.test(combinedText)) continue;
+    const peerIndex = next.findIndex(r => r.id === peer.id);
+    if (peerIndex < 0) continue;
+    next[i] = { ...row, match: { category: "Transfer", note: `Internal transfer (${row.bank} ↔ ${peer.bank})`, documents: [], allocations: [], peer: peer.id } };
+    next[peerIndex] = { ...peer, match: { category: "Transfer", note: `Internal transfer (${peer.bank} ↔ ${row.bank})`, documents: [], allocations: [], peer: row.id } };
+    matchedCount += 2;
+  }
+
+  // 4. Auto-classify self-describing bank fees and director loan returns on remaining debits
+  for (let i = 0; i < next.length; i++) {
+    const row = next[i];
+    if (!row.reviewed || row.match || row.draftMatch || net(row) >= 0) continue;
+    const amount = Math.abs(net(row));
+    const text = `${row.description} ${row.reference}`.trim();
+    if (amount <= 50000 && bankFeePattern.test(text)) {
+      next[i] = {
+        ...row,
+        match: {
+          category: "Bank fee",
+          note: row.description ? `Bank charges — ${row.description}` : "Bank charges",
+          documents: [],
+          allocations: [],
+        },
+      };
+      matchedCount++;
+      continue;
+    }
+    if (directorLoanPattern.test(text)) {
+      next[i] = {
+        ...row,
+        match: {
+          category: "Other",
+          note: "Loan return to Director",
+          documents: [],
+          allocations: [],
+        },
+      };
+      matchedCount++;
+    }
+  }
+
+  return { rows: next, matchedCount };
 }
 
 export function transferPeers(row: BankRow, rows: BankRow[]) {

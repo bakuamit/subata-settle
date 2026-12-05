@@ -156,13 +156,15 @@ try {
   const choose = async description => {
     await button("Open line", bankLine(description).first()).click();
   };
-  await choose("Sansiri commission");
-  await page.getByText("Exact after invoice withholding").waitFor();
-  await button("Allocate").click();
-  await page.getByLabel("Withholding for COMM100").fill("30");
-  await button("Confirm reconciliation").click();
+  // Auto-reconcile automatically matches known invoices (including WHT), expenses, transfers, and bank fees
+  await status("Auto-matched");
+  assert.match(await bankLine("Sansiri commission").innerText(), /Matched · Developer commission/);
   await page.getByText("Withholding certificate pending", { exact: true }).waitFor();
+  assert.match(await bankLine("UOB transfer").innerText(), /Matched · Transfer/);
+  assert.match(await bankLine("BBL transfer").innerText(), /Matched · Transfer/);
+  assert.match(await bankLine("Bank fee").first().innerText(), /Matched · Bank fee/);
 
+  // Manual split allocation across two invoices for Split INV200 (unmatched because it spans 2 invoices)
   await choose("Split INV200");
   await page.getByLabel("Search invoices").fill("INV200");
   await button("Allocate").click();
@@ -173,36 +175,23 @@ try {
   await page.getByText("THB 650.00", { exact: true }).waitFor();
   await button("Confirm reconciliation").click();
 
-  await choose("UOB transfer");
-  await page.getByLabel("Transaction type").selectOption("Transfer");
-  await page.getByLabel("Opposite bank entry").selectOption({ index: 1 });
-  await button("Confirm both bank entries").click();
-  assert.match(await bankLine("BBL transfer").innerText(), /Transfer/);
-
+  // Edit auto-matched Contractor line to add note and copy linked Drive evidence
   await choose("Contractor villa pump");
-  await page.getByText("Contractor", { exact: false }).first().waitFor();
-  await page.getByLabel("Search expenses").fill("Contractor");
-  await button("Allocate").click();
+  await button("Edit confirmed match").click();
   await page.getByLabel("Explanation or business purpose").fill("Ekam villa pump");
   await button("Copy linked evidence").click();
   await status("Evidence copied to Drive");
   await button("Confirm reconciliation").click();
 
+  // Edit auto-matched Prosper line to upload payout statement PDF evidence
   await choose("Prosper");
+  await button("Edit confirmed match").click();
   await page.getByText(/78% owner share/).waitFor();
-  await button("Allocate").click();
   await page.getByLabel("Upload evidence").setInputFiles({
     name: "synthetic-prosper.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
   });
   await status("Evidence copied to Drive");
   await button("Confirm reconciliation").click();
-
-  for (const fee of await bankLine("Bank fee").all()) {
-    await button("Open line", fee).click();
-    await page.getByLabel("Transaction type").selectOption("Bank fee");
-    await page.getByLabel("Explanation or business purpose").fill("Monthly service fee");
-    await button("Confirm reconciliation").click();
-  }
 
   await button("Save draft to Google").click();
   await page.getByRole("alert").getByText("Google did not confirm the operation.", { exact: false }).waitFor();

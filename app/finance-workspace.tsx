@@ -7,7 +7,7 @@ import { LedgerReport } from "./ledger-report";
 import { SaleInput } from "./sale-input";
 import type { SalesCopy } from "./history-types";
 import { parseAmount } from "./amounts";
-import { formatInvoiceDate } from "./invoice-format";
+import { formatDateDMY, formatInvoiceDate } from "./invoice-format";
 import { openEditableInvoices } from "./history-actions";
 import type { EditableInvoice } from "./history-types";
 import { savedOnDevice } from "./invoice-history-panel";
@@ -478,7 +478,7 @@ export function FinanceWorkspace({
         <div className={styles.mainColumn}>
           {reconciliationOpened && (
             <div hidden={active !== "reconciliation"}>
-              <BankReconciliation today={today} invoices={invoiceCandidates(ledger)}
+              <BankReconciliation today={today} invoices={invoiceCandidates(ledger, history)}
                 invoiceNotice={loading ? "Loading invoice and ledger records…" : masterMessage || (!loadedOnce ? message : "")} />
             </div>
           )}
@@ -1207,7 +1207,7 @@ export function FinanceWorkspace({
                             <tbody>
                               {visibleEntries.map((item) => (
                                 <tr key={item.payer + "-" + item.rowNumber}>
-                                  <td>{item.date || "—"}</td>
+                                  <td>{formatDateDMY(item.date) || "—"}</td>
                                   <td><strong>{item.payer}</strong></td>
                                   <td>{item.category}</td>
                                   <td>

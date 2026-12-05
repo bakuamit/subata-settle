@@ -7,7 +7,7 @@ import { drive, driveId, imageMimes, readEvidence, uploadEvidence } from "./driv
 import { BankSources, StatementReview, type LocalFile } from "./review";
 import { MatchEditor, ReconciliationList } from "./matching";
 import {
-  blankMatch, blankMonth, blankRow, closeProblems, openItems, overlaps, previousMonth, rowProblem, transferPeers,
+  autoReconcile, blankMatch, blankMonth, blankRow, closeProblems, inferredBalances, openItems, overlaps, previousMonth, rowProblem, transferPeers,
   type Bank, type BankRow, type Candidate, type Evidence, type Match, type Month, type Statement,
 } from "./model";
 import styles from "./reconciliation.module.css";
@@ -32,11 +32,13 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
   const [selectedSource, setSelectedSource] = useState("");
   const [selectedRow, setSelectedRow] = useState("");
   const [expenses, setExpenses] = useState<Candidate[]>([]);
+  const [expensesLoadedMonth, setExpensesLoadedMonth] = useState("");
   const [expenseNotice, setExpenseNotice] = useState("");
   const [pendingDoc, setPendingDoc] = useState<PendingDocument>();
   const [redo, setRedo] = useState<"save" | "close" | "reopen" | "">("");
   const version = useRef(0);
   const lastSave = useRef<{ fingerprint: string; key: string }>(undefined);
+  const lastAutoKey = useRef("");
   const working = useRef(false);
   const urls = useRef(new Set<string>());
   const attachURL = (url: string) => { urls.current.add(url); return url; };
@@ -73,6 +75,7 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
       const result = await drive<LoadResult>("reconLoad", next);
       version.current = result.version;
       lastSave.current = undefined;
+      lastAutoKey.current = "";
       setData(result.data ?? initial());
       setStatus(result.version ? `Loaded Google revision ${result.version}.` : "Ready for bank statements.");
     });
@@ -86,12 +89,47 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
     getReconciliationExpenses(month).then(result => {
       if (!active) return;
       setExpenses(expenseCandidates(result.expenses));
+      setExpensesLoadedMonth(month);
       setExpenseNotice(result.notice);
     }).catch(() => {
-      if (active) setExpenseNotice("Finance Master expenses could not be loaded. You can still explain the line and attach evidence.");
+      if (active) {
+        setExpensesLoadedMonth(month);
+        setExpenseNotice("Finance Master expenses could not be loaded. You can still explain the line and attach evidence.");
+      }
     });
     return () => { active = false; };
   }, [month, phase]);
+
+  const runAutoMatch = useCallback((silent = false) => {
+    if (data.closed) return;
+    const allCandidates = [...invoices, ...expenses];
+    const result = autoReconcile(data.rows, allCandidates);
+    if (result.matchedCount > 0) {
+      setData(current => ({ ...current, rows: autoReconcile(current.rows, allCandidates).rows }));
+      setDirty(true);
+      setRedo("");
+      setStatus(`Auto-matched ${result.matchedCount} bank line(s) from your invoices, expenses, transfers, and bank descriptions.`);
+    } else if (!silent) {
+      setStatus("No additional automatic matches found. Open any unmatched line to explain or attach evidence.");
+    }
+  }, [data.closed, data.rows, expenses, invoices]);
+
+  useEffect(() => {
+    if (phase !== "match" || data.closed || expensesLoadedMonth !== month) return;
+    const unmatchedIds = data.rows.filter(r => r.reviewed && !r.match && !r.draftMatch).map(r => r.id).join(",");
+    if (!unmatchedIds) return;
+    const key = `${month}|${unmatchedIds}|${invoices.length}|${expenses.length}`;
+    if (lastAutoKey.current === key) return;
+    lastAutoKey.current = key;
+    const allCandidates = [...invoices, ...expenses];
+    const result = autoReconcile(data.rows, allCandidates);
+    if (result.matchedCount > 0) {
+      setData(current => ({ ...current, rows: autoReconcile(current.rows, allCandidates).rows }));
+      setDirty(true);
+      setRedo("");
+      setStatus(`Auto-matched ${result.matchedCount} bank line(s) automatically. Review any remaining Unmatched rows below.`);
+    }
+  }, [data.closed, data.rows, expenses, expensesLoadedMonth, invoices, month, phase]);
 
   function edit(fn: (current: Month) => Month) {
     setData(fn);
@@ -125,8 +163,10 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
     setSelectedRow("");
     setPhase("sources");
     setExpenses([]);
+    setExpensesLoadedMonth("");
     version.current = 0;
     lastSave.current = undefined;
+    lastAutoKey.current = "";
     setMonth(next);
   }
 
@@ -137,6 +177,7 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
       revoke();
       version.current = result.version;
       lastSave.current = undefined;
+      lastAutoKey.current = "";
       setData(result.data ?? initial());
       setFiles({});
       setPreviews({});
@@ -183,10 +224,20 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
     }
     if (data.rows.some(row => row.source === source.key) && !window.confirm("Remove this source and its rows?")) return;
     if (selectedSource === source.key) setSelectedSource("");
-    edit(current => ({
-      ...current, statements: current.statements.filter(s => s.key !== source.key),
-      rows: current.rows.filter(row => row.source !== source.key), accounts: invalidate(current, source.bank),
-    }));
+    edit(current => {
+      const remainingRows = current.rows.filter(row => row.source !== source.key);
+      const bankHasRows = remainingRows.some(r => r.bank === source.bank);
+      const nextAccounts = invalidate(current, source.bank);
+      if (!bankHasRows) {
+        nextAccounts[source.bank] = { ...nextAccounts[source.bank], opening: "", closing: "" };
+      }
+      return {
+        ...current,
+        statements: current.statements.filter(s => s.key !== source.key),
+        rows: remainingRows,
+        accounts: nextAccounts,
+      };
+    });
   }
 
   function addSources(bank: Bank, incoming: File[], replace?: Statement) {
@@ -234,11 +285,20 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
           const merged = [...kept, ...imported];
           const overlapIds = overlaps(merged);
           const importedIds = new Set(imported.map(r => r.id));
+          const finalRows = merged.map(row => (importedIds.has(row.id) && overlapIds.has(row.id)) ? { ...row, reviewed: false } : row);
+          const nextAccounts = invalidate(current, bank);
+          const bal = inferredBalances(finalRows, bank);
+          if (bal.opening && (replace || !current.accounts[bank].opening)) {
+            nextAccounts[bank] = { ...nextAccounts[bank], opening: bal.opening };
+          }
+          if (bal.closing && (replace || !current.accounts[bank].closing)) {
+            nextAccounts[bank] = { ...nextAccounts[bank], closing: bal.closing };
+          }
           return {
             ...current,
-            accounts: invalidate(current, bank),
+            accounts: nextAccounts,
             statements: [...current.statements.filter(s => s.key !== replace?.key), ...next],
-            rows: merged.map(row => (importedIds.has(row.id) && overlapIds.has(row.id)) ? { ...row, reviewed: false } : row),
+            rows: finalRows,
           };
         });
         if (selectedSource === replace?.key) setSelectedSource(next[0].key);
@@ -251,7 +311,7 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
               : "";
           setStatus(
             confirmed === imported.length
-              ? `Imported and confirmed ${imported.length} rows for ${bank}${note}. Ready to reconcile.`
+              ? `Imported ${imported.length} rows for ${bank}${note} with opening/closing balances filled. Tick full-month coverage and open Reconcile.`
               : `Imported ${imported.length} rows for ${bank}${note} (${confirmed} confirmed). Check remaining rows in Review.`
           );
         }
@@ -302,7 +362,18 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
         setStatus("No rows were readable. Keep the screenshot open and add bank rows manually.");
         return;
       }
-      edit(current => ({ ...current, rows: [...current.rows, ...found.rows] }));
+      edit(current => {
+        const finalRows = [...current.rows, ...found.rows];
+        const nextAccounts = { ...current.accounts };
+        const bal = inferredBalances(finalRows, source.bank);
+        if (bal.opening && !current.accounts[source.bank].opening) {
+          nextAccounts[source.bank] = { ...nextAccounts[source.bank], opening: bal.opening };
+        }
+        if (bal.closing && !current.accounts[source.bank].closing) {
+          nextAccounts[source.bank] = { ...nextAccounts[source.bank], closing: bal.closing };
+        }
+        return { ...current, rows: finalRows, accounts: nextAccounts };
+      });
       const note = found.skippedOutsideMonth
         ? ` (${found.skippedOutsideMonth} outside ${month} skipped)`
         : found.outsideMonthOnly
@@ -486,7 +557,7 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
       {phase === "match" && <>
         {invoiceNotice && <p className={styles.warning}>{invoiceNotice}</p>}
         {expenseNotice && <p className={styles.caption}>{expenseNotice}</p>}
-        <ReconciliationList data={data} active={selectedRow} select={setSelectedRow}>
+        <ReconciliationList data={data} active={selectedRow} select={setSelectedRow} onAutoMatch={() => runAutoMatch(false)}>
           {selected && <MatchEditor key={selected.id} data={data} row={selected} candidates={[...invoices, ...expenses]}
             update={match => patchRow(selected.id, { draftMatch: match })}
             confirm={match => patchRow(selected.id, { match, draftMatch: undefined })}
