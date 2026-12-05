@@ -284,10 +284,18 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   padding: 0.45rem 0;
 }
 .historyActions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.prosperHistoryPanel {
+  background: #f5faff;
+  border-color: #bdd6f2;
+}
+.prosperHistoryPanel > button, .prosperHistoryPanel .historyActions button {
+  border-color: #7daee3;
+  color: #163f6b;
+}
 
 @media print {
   @page { size: A4 portrait; margin: 11mm 12mm; }
-  .editor, .sessionBar, .historyPanel, .workspace[hidden], .workspace[hidden] .invoice, .noPrint, .insightsRail { display: none !important; }
+  .editor, .sessionBar, .historyPanel, .workspace[hidden], .workspace[hidden] .invoice, .invoiceArea > div[hidden], .invoiceArea > div[hidden] .invoice, .noPrint, .insightsRail { display: none !important; }
   .appShell { display: block !important; width: auto !important; margin: 0 !important; }
   .workspace, .invoice {
     margin: 0 !important;

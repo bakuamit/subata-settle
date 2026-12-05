@@ -42,6 +42,11 @@ export function ProsperInvoice({
   bankAccount,
   canSync,
   initialCopy,
+  initialMessage,
+  autoPrint,
+  onAutoPrintConsumed,
+  onGoToCollections,
+  onNewInvoice,
 }: {
   developerField?: ReactNode;
   invoiceDate: string;
@@ -49,6 +54,11 @@ export function ProsperInvoice({
   bankAccount: string;
   canSync: boolean;
   initialCopy?: ProsperCopy;
+  initialMessage?: string;
+  autoPrint?: boolean;
+  onAutoPrintConsumed?: () => void;
+  onGoToCollections?: (invoiceNo: string) => void;
+  onNewInvoice?: () => void;
 }) {
   const [date, setDate] = useState(initialCopy?.date ?? invoiceDate);
   const [period, setPeriod] = useState(
@@ -76,10 +86,12 @@ export function ProsperInvoice({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualEdits = useRef<{ date?: boolean; period?: boolean }>({});
   const submittingRef = useRef(false);
+  const autoPrintedRef = useRef(false);
 
   const [syncing, startSync] = useTransition();
   const [saved, setSaved] = useState<{ invoiceNo?: string; message?: string; error?: string }>({
     invoiceNo: initialCopy?.invoiceNo,
+    message: initialMessage || undefined,
   });
   const [historyStatus, setHistoryStatus] = useState("");
   const [draftPrint, setDraftPrint] = useState(false);
@@ -97,6 +109,18 @@ export function ProsperInvoice({
     window.addEventListener("afterprint", done);
     return () => window.removeEventListener("afterprint", done);
   }, []);
+
+  useEffect(() => {
+    if (!autoPrint || autoPrintedRef.current) return;
+    autoPrintedRef.current = true;
+    onAutoPrintConsumed?.();
+    if (initialCopy?.invoiceNo) {
+      requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+    } else {
+      setDraftPrint(true);
+      requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+    }
+  }, [autoPrint, initialCopy?.invoiceNo, onAutoPrintConsumed]);
 
   useEffect(() => {
     return () => {
@@ -292,7 +316,9 @@ export function ProsperInvoice({
   function storeDraft(print = false) {
     startSync(async () => {
       try {
-        setHistoryStatus(await saveToInvoiceHistory(prosperCopy()));
+        const packedStamp = await compactStamp(stamp);
+        if (packedStamp !== stamp) setStamp(packedStamp);
+        setHistoryStatus(await saveToInvoiceHistory(prosperCopy({ stamp: packedStamp })));
         if (print) printCurrent();
       } catch (error) {
         setHistoryStatus(error instanceof Error ? error.message : "Could not save this invoice.");
@@ -715,14 +741,16 @@ export function ProsperInvoice({
           >
             {invoiceNo ? "Print final invoice / Save as PDF" : "Print draft / Save PDF"}
           </button>
-          {canSync && !invoiceNo && (
-            <>
-              <label>
+        </div>
+        {canSync && !invoiceNo && (
+          <>
+            <div className={styles.fields}>
+              <label className={styles.stampToggle}>
                 <input
                   type="checkbox"
                   checked={confirmed}
                   onChange={(event) => setConfirmed(event.target.checked)}
-                />{" "}
+                />
                 Prosper payment received &amp; details verified
               </label>
               <button
@@ -731,36 +759,55 @@ export function ProsperInvoice({
                 disabled={!canPrint || !receivedOn || receivedOn > invoiceDate || !confirmed || syncing || scanning}
                 onClick={saveInvoice}
               >
-                {syncing ? "Approving & saving to Drive…" : "Approve tax invoice / receipt"}
+                {syncing ? "Saving & approving to Drive…" : "Save numbered invoice / Approve"}
               </button>
-            </>
-          )}
-          {canSync && invoiceNo && !editing && (
-            <button type="button" disabled={syncing} onClick={startEditing}>
-              Edit saved invoice
-            </button>
-          )}
-          {canSync && invoiceNo && editing && (
-            <>
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                disabled={!canPrint || !receivedOn || receivedOn > invoiceDate || syncing}
-                onClick={saveEditedInvoice}
-              >
-                {syncing ? "Overwriting saved invoice…" : `Save changes (overwrite ${invoiceNo})`}
+            </div>
+            <p className={styles.privacyNote}>
+              Approval assigns and saves the invoice number, saves the payment slip &amp; PDF copy to Google Drive
+              (Saved Invoices), and adds the taxes to Tax Summary.
+            </p>
+            {!receivedOn && (
+              <p role="alert">
+                Enter the bank receipt date above (or upload the SCB payment screenshot), then select Save numbered
+                invoice / Approve to assign and save the invoice number.
+              </p>
+            )}
+          </>
+        )}
+        {invoiceNo && (
+          <div className={styles.actions} style={{ marginTop: "0.85rem" }}>
+            {canSync && !editing && (
+              <button type="button" disabled={syncing} onClick={startEditing}>
+                Edit saved invoice
               </button>
-              <button type="button" disabled={syncing} onClick={cancelEditing}>
-                Cancel editing
+            )}
+            {canSync && editing && (
+              <>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={!canPrint || !receivedOn || receivedOn > invoiceDate || syncing}
+                  onClick={saveEditedInvoice}
+                >
+                  {syncing ? "Overwriting saved invoice…" : `Save changes (overwrite ${invoiceNo})`}
+                </button>
+                <button type="button" disabled={syncing} onClick={cancelEditing}>
+                  Cancel editing
+                </button>
+              </>
+            )}
+            {canSync && !editing && onGoToCollections && (
+              <button type="button" onClick={() => onGoToCollections(invoiceNo)}>
+                View payment in Collections →
               </button>
-            </>
-          )}
-          {invoiceNo && !editing && (
-            <button type="button" onClick={() => window.location.reload()}>
-              Start a new invoice
-            </button>
-          )}
-        </div>
+            )}
+            {!editing && (
+              <button type="button" onClick={onNewInvoice ?? (() => window.location.reload())}>
+                Start a new invoice
+              </button>
+            )}
+          </div>
+        )}
         {!canSync && <p>Connect Sales Master to issue numbered invoices. You can still save drafts.</p>}
         {saved.error && <p role="alert">{saved.error}</p>}
         {saved.message && <p role="status">{saved.message}</p>}

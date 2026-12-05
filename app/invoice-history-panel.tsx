@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { openEditableInvoices, saveEditableInvoice, deleteDraft, deleteTestInvoice } from "./history-actions";
 import type { EditableInvoice, EncryptedInvoice, InvoiceCopy } from "./history-types";
 import { formatInvoiceDate } from "./invoice-format";
@@ -45,8 +45,9 @@ export async function saveToInvoiceHistory(copy: InvoiceCopy) {
   return shared ? "Saved to shared Invoice History." : "Saved to Invoice History on this browser.";
 }
 
-export function InvoiceHistoryPanel({ onOpen }: {
-  onOpen: (record: EditableInvoice, reuse: boolean, print?:boolean) => void;
+export function InvoiceHistoryPanel({ onOpen, series }: {
+  onOpen: (record: EditableInvoice, reuse: boolean, print?: boolean) => void;
+  series?: "sales" | "prosper";
 }) {
   const [expanded, setExpanded] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -55,6 +56,10 @@ export function InvoiceHistoryPanel({ onOpen }: {
   const [more, setMore] = useState(false);
   const [shared, setShared] = useState(false);
   const [problem, setProblem] = useState("");
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [series]);
 
   function load(reset: boolean) {
     setProblem("");
@@ -78,20 +83,40 @@ export function InvoiceHistoryPanel({ onOpen }: {
     });
   }
 
+  const visibleItems = series ? items.filter(record => record.series === series) : items;
+  const heading = series === "prosper"
+    ? "Saved Invoices · Property Management"
+    : series === "sales"
+      ? "Saved Invoices · Developer Sales"
+      : "Invoice History";
+  const emptyLabel = series === "prosper"
+    ? "No saved property management invoices yet."
+    : series === "sales"
+      ? "No saved developer invoices yet."
+      : "No saved invoices yet.";
+
   return (
-    <section className={styles.historyPanel} aria-label="Invoice History">
+    <section
+      className={`${styles.historyPanel} ${series === "prosper" ? styles.prosperHistoryPanel : ""}`}
+      aria-label={heading}
+    >
       <button type="button" aria-expanded={expanded} onClick={() => {
         if (!expanded) load(true);
         setExpanded(!expanded);
-      }}>Invoice History</button>
+      }}>{heading}</button>
       {expanded && <>
-        <p>{shared ? "Shared invoice history" : "Saved on this browser"}</p><p>Open any saved invoice to view, print, or edit &amp; overwrite it in place (keeping only the latest version). Copy starts a separate draft for a new invoice.</p>
+        <p>{shared ? "Shared invoice history" : "Saved on this browser"}</p>
+        <p>Open any saved invoice to view, print, or edit &amp; overwrite it in place (keeping only the latest version). Copy starts a separate draft for a new invoice.</p>
         {pending && <p role="status">Loading saved invoices…</p>}
         {problem && <p role="alert">{problem}</p>}
-        {!pending && !problem && items.length === 0 && <p>No saved invoices yet.</p>}
-        {items.length > 0 && <ul className={styles.historyList}>
-          {items.map(record => {
-            const title = record.series === "prosper" ? "Prosper Hospitality"
+        {!pending && !problem && visibleItems.length === 0 && <p>{emptyLabel}</p>}
+        {visibleItems.length > 0 && <ul className={styles.historyList}>
+          {visibleItems.map(record => {
+            const periodLabel = record.series === "prosper" && record.period?.start && record.period?.end
+              ? `${formatInvoiceDate(record.period.start)} – ${formatInvoiceDate(record.period.end)}`
+              : "";
+            const title = record.series === "prosper"
+              ? ["Prosper Hospitality", periodLabel].filter(Boolean).join(" · ")
               : [record.details.client || record.billTo, record.details.unit].filter(Boolean).join(" · ") || "Sales invoice";
             const date = formatInvoiceDate(record.series === "prosper" ? record.date : record.details.date);
             return (
@@ -101,13 +126,23 @@ export function InvoiceHistoryPanel({ onOpen }: {
                   <button type="button" onClick={() => { onOpen(record, false); setExpanded(false); }}>
                     {record.invoiceNo ? "Open / edit saved invoice" : "Open / edit draft"}
                   </button>
-                  {record.series==="sales" && <button type="button" onClick={()=>{onOpen(record,false,true);setExpanded(false)}}>{record.invoiceNo?"Print / Save PDF":"Print draft / Save PDF"}</button>}
-                  {record.invoiceNo && <button type="button" disabled={pending} onClick={()=>{
-                    if(!window.confirm("Delete test invoice "+record.invoiceNo+"? Confirm it was only a test and has not been sent to the vendor. It will leave active history, taxes and ledger. Its number stays reserved in the audit record."))return;
-                    startTransition(async()=>{try{const res=await deleteTestInvoice(record);if(res.error)throw Error(res.error);localStorage.removeItem(prefix+record.id);setItems(items=>items.filter(x=>x.id!==record.id));}catch(e){setProblem((e as Error).message)}});
+                  <button type="button" onClick={() => { onOpen(record, false, true); setExpanded(false); }}>
+                    {record.invoiceNo ? "Print / Save PDF" : "Print draft / Save PDF"}
+                  </button>
+                  {record.invoiceNo && <button type="button" disabled={pending} onClick={() => {
+                    if (!window.confirm("Delete test invoice " + record.invoiceNo + "? Confirm it was only a test and has not been sent to the vendor. It will leave active history, taxes and ledger. Its number stays reserved in the audit record.")) return;
+                    startTransition(async () => { try { const res = await deleteTestInvoice(record); if (res.error) throw Error(res.error); localStorage.removeItem(prefix + record.id); setItems(items => items.filter(x => x.id !== record.id)); } catch (e) { setProblem((e as Error).message); } });
                   }}>Delete test invoice</button>}
-                  {!record.invoiceNo && <button type="button" disabled={pending} onClick={()=>{if(!window.confirm("Delete this draft? The underlying sale will be retained."))return;startTransition(async()=>{try{const res=await deleteDraft(record);if(res.error)throw Error(res.error);localStorage.removeItem(prefix+record.id);setItems(items=>items.filter(x=>x.id!==record.id));}catch(e){setProblem((e as Error).message)}})}}>Delete draft</button>}
-                  <button type="button" onClick={() => { onOpen(record, true); setExpanded(false); }}>Copy for new sale</button>
+                  {!record.invoiceNo && <button type="button" disabled={pending} onClick={() => {
+                    const msg = record.series === "prosper"
+                      ? "Delete this property management draft?"
+                      : "Delete this draft? The underlying sale will be retained.";
+                    if (!window.confirm(msg)) return;
+                    startTransition(async () => { try { const res = await deleteDraft(record); if (res.error) throw Error(res.error); localStorage.removeItem(prefix + record.id); setItems(items => items.filter(x => x.id !== record.id)); } catch (e) { setProblem((e as Error).message); } });
+                  }}>Delete draft</button>}
+                  <button type="button" onClick={() => { onOpen(record, true); setExpanded(false); }}>
+                    {record.series === "prosper" ? "Copy for new invoice" : "Copy for new sale"}
+                  </button>
                 </div>
               </li>
             );

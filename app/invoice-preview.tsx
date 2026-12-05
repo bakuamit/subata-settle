@@ -68,6 +68,10 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   }>>>({});
   const [developer, setDeveloper] = useState<Developer | "">(initialSale?.developer as Developer || "");
   const [prosperCopy, setProsperCopy] = useState<ProsperCopy>();
+  const [prosperDraftId, setProsperDraftId] = useState(draftId);
+  const [prosperSession, setProsperSession] = useState(0);
+  const [prosperOpenMessage, setProsperOpenMessage] = useState("");
+  const [prosperAutoPrint, setProsperAutoPrint] = useState(0);
   const [saveState, setSaveState] = useState<{
     saleRef?: string; invoiceNo?: string; paymentInvoice?: string; message?: string;
     receiptDate?: string; cash?: string; charges?: string; receiptId?: string;
@@ -216,7 +220,9 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   function storeDraft(print = false) {
     startSync(async () => {
       try {
-        const message = await saveToInvoiceHistory(salesCopy());
+        const packedStamp = await compactStamp(stamp);
+        if (packedStamp !== stamp) setStamp(packedStamp);
+        const message = await saveToInvoiceHistory({ ...salesCopy(), stamp: packedStamp });
         setSaveState(state => ({ ...state, message }));
         if (print) window.print();
       } catch (error) {
@@ -225,9 +231,42 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     });
   }
 
+  function startNewProsperInvoice() {
+    setProsperSession((n) => n + 1);
+    setProsperOpenMessage("");
+    setProsperAutoPrint(0);
+    setProsperCopy(undefined);
+    setProsperDraftId(crypto.randomUUID());
+  }
+
   function openHistory(record: EditableInvoice, reuse: boolean, print = false) {
+    const id = reuse ? crypto.randomUUID() : record.id;
+    const invoiceNo = reuse ? undefined : record.invoiceNo;
+    if (record.series === "prosper") {
+      switchMode("prosper");
+      const openMessage = reuse
+        ? "New draft copied. Update the dates and amount, then save it separately."
+        : invoiceNo
+          ? "Opened the saved invoice. Click Edit saved invoice to make changes and overwrite it."
+          : "Opened the saved draft.";
+      const nextSession = prosperSession + 1;
+      setProsperSession(nextSession);
+      setProsperOpenMessage(openMessage);
+      setProsperAutoPrint(print ? nextSession : 0);
+      setProsperCopy({
+        ...record,
+        id,
+        invoiceNo,
+        pdfUrl: reuse ? undefined : record.pdfUrl,
+        receivedOn: reuse ? undefined : record.receivedOn,
+        evidenceUrl: reuse ? undefined : record.evidenceUrl,
+        bankReference: reuse ? undefined : record.bankReference,
+        date: reuse ? invoiceDate : record.date,
+      });
+      return;
+    }
     setEditing(false);
-    if (record.series === "sales" && !record.invoiceNo && record.saleInput &&
+    if (!record.invoiceNo && record.saleInput &&
         (record.developer === "sansiri" || (record.developer === "canvaz" && /canvaz.*palette/i.test(record.details.reference))) &&
         !record.sansiriTerms) {
       const net = cents(record.sellingPriceText) - cents(record.saleInput.transferDiscount || "");
@@ -236,18 +275,11 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         ...(record.priceBasis === "selling" ? { priceBasis: "custom", customPriceText: (net/100).toFixed(2) } : {}),
         sansiriTerms: true };
     }
-    setCurrentTerms(record.series === "sales" && (!record.invoiceNo || !!record.sansiriTerms || reuse));
-    setSaleInput(record.series === "sales" && !reuse ? record.saleInput : undefined);
+    setCurrentTerms(!record.invoiceNo || !!record.sansiriTerms || reuse);
+    setSaleInput(!reuse ? record.saleInput : undefined);
     confirmTax(false);
-    const id = reuse ? crypto.randomUUID() : record.id;
-    const invoiceNo = reuse ? undefined : record.invoiceNo;
     const message = reuse ? "New draft copied. Enter the new sale details and save it separately." : "Opened the saved invoice. Click Edit saved invoice to make changes and overwrite it.";
-    setSaveState({ invoiceNo, message, saleRef: record.series === "sales" && !reuse ? record.saleRef : undefined });
-    if (record.series === "prosper") {
-      switchMode("prosper");
-      setProsperCopy({ ...record, id, invoiceNo, pdfUrl: reuse ? undefined : record.pdfUrl, receivedOn: reuse ? undefined : record.receivedOn, evidenceUrl: reuse ? undefined : record.evidenceUrl, bankReference: reuse ? undefined : record.bankReference, date: reuse ? invoiceDate : record.date });
-      return;
-    }
+    setSaveState({ invoiceNo, message, saleRef: !reuse ? record.saleRef : undefined });
     switchMode("sales");
     setPdfUrl(reuse ? "" : record.pdfUrl || "");
     setDeveloper(Object.hasOwn(profiles, record.developer) && (record.developer !== "prosper" || record.saleInput)
@@ -468,7 +500,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         Property Management (Prosper)
       </button>
     </div>
-    <InvoiceHistoryPanel onOpen={openHistory} />
+    <InvoiceHistoryPanel series={invoiceMode} onOpen={openHistory} />
     <div hidden={invoiceMode === "prosper"} className={styles.workspace}>
       <section className={styles.editor}>
         <h1>Subata Settle</h1>
@@ -765,9 +797,19 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
       </article>
     </div>
     <div hidden={invoiceMode !== "prosper"}>
-      <ProsperInvoice key={`${prosperCopy?.id ?? draftId}-${prosperCopy?.invoiceNo ?? "draft"}`}
-        invoiceDate={invoiceDate} draftId={prosperCopy?.id ?? draftId} bankAccount={prosperBankAccount}
-        canSync={canSync} initialCopy={prosperCopy} />
+      <ProsperInvoice
+        key={`prosper-${prosperSession}-${prosperCopy?.id ?? prosperDraftId}-${prosperCopy?.invoiceNo ?? "draft"}`}
+        invoiceDate={invoiceDate}
+        draftId={prosperCopy?.id ?? prosperDraftId}
+        bankAccount={prosperBankAccount}
+        canSync={canSync}
+        initialCopy={prosperCopy}
+        initialMessage={prosperOpenMessage}
+        autoPrint={prosperAutoPrint > 0 && prosperAutoPrint === prosperSession}
+        onAutoPrintConsumed={() => setProsperAutoPrint(0)}
+        onGoToCollections={onGoToCollections}
+        onNewInvoice={startNewProsperInvoice}
+      />
     </div>
     </>
   );
