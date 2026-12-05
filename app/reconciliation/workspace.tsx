@@ -270,15 +270,20 @@ export function BankReconciliation({ today, invoices, invoiceNotice }: { today: 
     void withTask("Reading screenshot on this device…", async () => {
       const { file } = await original(source);
       const { scanStatement } = await import("./import");
-      const found = await scanStatement(file, source.bank, source.key);
+      const found = await scanStatement(file, source.bank, source.key, month);
       setSelectedSource(source.key);
       setPhase("review");
-      if (!found.length) {
+      if (!found.rows.length) {
         setStatus("No rows were readable. Keep the screenshot open and add bank rows manually.");
         return;
       }
-      edit(current => ({ ...current, rows: [...current.rows, ...found] }));
-      setStatus(`${found.length} OCR proposals. Compare each one with the image before confirming.`);
+      edit(current => ({ ...current, rows: [...current.rows, ...found.rows] }));
+      const note = found.skippedOutsideMonth
+        ? ` (${found.skippedOutsideMonth} outside ${month} skipped)`
+        : found.outsideMonthOnly
+          ? ` (dates are outside ${month} — check Statement month)`
+          : "";
+      setStatus(`${found.rows.length} OCR proposals${note}. Compare each one with the image before confirming.`);
     });
   }
 

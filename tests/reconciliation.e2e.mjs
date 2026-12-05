@@ -57,7 +57,7 @@ try {
     await page.goto(origin);
     await page.getByLabel("Workspace password").fill(password);
     await button("Unlock Portal").click();
-    await button("Bank Reconciliation").click();
+    await button("Bank Reconciliation").first().click();
   }
   async function paste(bank, lines) {
     const area = page.getByRole("region", { name: `Paste screenshots for ${bank}` });
@@ -214,7 +214,7 @@ try {
 
   const idList = google.data().data.rows.map(row => row.id);
   await page.reload();
-  await button("Bank Reconciliation").click();
+  await button("Bank Reconciliation").first().click();
   await status("Loaded Google revision 1");
   assert.equal(await bbl.getByText("Saved to Drive", { exact: true }).count(), 2);
   assert.equal(await uob.getByText("Saved to Drive", { exact: true }).count(), 1);

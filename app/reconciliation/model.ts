@@ -52,17 +52,46 @@ export function cents(text: string, signed = false): number | null {
 
 export const net = (row: BankRow) => (cents(row.credit) ?? 0) - (cents(row.debit) ?? 0);
 export const distance = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
-export function dateISO(value: string): string {
-  const text = value.trim();
-  const thaiDigits = text.replace(/[๐-๙]/g, char => String(char.charCodeAt(0) - 3664));
-  const iso = /^(\d{4})-(\d\d?)-(\d\d?)$/.exec(thaiDigits);
-  const local = /^(\d\d?)[/.-](\d\d?)[/.-](\d{4})$/.exec(thaiDigits);
-  if (!iso && !local) return "";
-  const [, year, month, day] = iso ?? [null, local[3], local[2], local[1]];
-  const western = Number(year) > 2400 ? Number(year) - 543 : Number(year);
-  const result = [western, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
+const monthNames: Record<string, string> = {
+  jan: "01", january: "01", "มค": "01", "มกราคม": "01",
+  feb: "02", february: "02", "กพ": "02", "กุมภาพันธ์": "02",
+  mar: "03", march: "03", "มีค": "03", "มีนาคม": "03",
+  apr: "04", april: "04", "เมย": "04", "เมษายน": "04",
+  may: "05", "พค": "05", "พฤษภาคม": "05",
+  jun: "06", june: "06", "มิย": "06", "มิถุนายน": "06",
+  jul: "07", july: "07", "กค": "07", "กรกฎาคม": "07",
+  aug: "08", august: "08", "สค": "08", "สิงหาคม": "08",
+  sep: "09", sept: "09", september: "09", "5ep": "09", "กย": "09", "กันยายน": "09",
+  oct: "10", october: "10", "0ct": "10", "0et": "10", "ตค": "10", "ตุลาคม": "10",
+  nov: "11", november: "11", mov: "11", n0v: "11", "พย": "11", "พฤศจิกายน": "11",
+  dec: "12", december: "12", "0ec": "12", "ธค": "12", "ธันวาคม": "12",
+};
+
+function validISO(year: number, month: number, day: number) {
+  const western = year > 2400 ? year - 543 : year;
+  if (western < 2000 || western > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return "";
+  const result = [western, String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
   const date = new Date(result + "T00:00:00Z");
   return !Number.isNaN(+date) && date.toISOString().slice(0, 10) === result ? result : "";
+}
+
+export function dateISO(value: string): string {
+  const text = value.trim().replace(/[๐-๙]/g, char => String(char.charCodeAt(0) - 3664));
+  const iso = /^(\d{4})-(\d\d?)-(\d\d?)$/.exec(text);
+  if (iso) return validISO(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const local = /^(\d\d?)[/.-](\d\d?)[/.-](\d{4})$/.exec(text);
+  if (local) return validISO(Number(local[3]), Number(local[2]), Number(local[1]));
+  const named = /^(\d\d?)[\s/.-]*([A-Za-z05ก-ฮ.]{2,14})[\s/.-]*(\d{2}|\d{4})$/.exec(text);
+  if (named) {
+    const key = named[2].toLowerCase().replace(/\./g, "");
+    const month = monthNames[key];
+    if (month) {
+      let year = Number(named[3]);
+      if (year < 100) year += /[ก-ฮ]/.test(key) ? 2500 : 2000;
+      return validISO(year, Number(month), Number(named[1]));
+    }
+  }
+  return "";
 }
 
 export function rowProblem(row: BankRow, month: string) {
