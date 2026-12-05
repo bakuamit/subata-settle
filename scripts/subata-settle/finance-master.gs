@@ -31,6 +31,14 @@ function doPost(e) {
       if (payload.action === "uploadProsperSlip") return jsonOut(uploadProsperSlip(payload.slip || {}));
       const ss = SpreadsheetApp.openById(FINANCE_MASTER_ID);
       if (payload.action === "meta") return jsonOut(readMeta(ss));
+      if (payload.action === "reconciliationExpenses") {
+        if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(payload.month)) return jsonOut({ error: "Invalid month." });
+        const start = new Date(payload.month + "-01T00:00:00Z");
+        const end = new Date(start);
+        start.setUTCDate(-30);
+        end.setUTCMonth(end.getUTCMonth() + 1, 31);
+        return jsonOut(readMeta(ss, [start.toISOString().slice(0, 10), end.toISOString().slice(0, 10)]));
+      }
       if (payload.action === "addExpense") return jsonOut(addExpense(ss, payload.expense || {}));
       return jsonOut({ error: "Unknown action." });
     } finally {
@@ -45,7 +53,7 @@ function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function readMeta(ss) {
+function readMeta(ss, reconciliationRange) {
   const listsSheet = ss.getSheetByName("08 Lists & Rules");
   const categories = [];
   const countries = [];
@@ -125,6 +133,11 @@ function readMeta(ss) {
 
   recent.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.rowNumber - a.rowNumber);
 
+  if (reconciliationRange) {
+    const [from, through] = reconciliationRange;
+    const entries = recent.filter(entry => entry.currency === "THB" && entry.date >= from && entry.date <= through);
+    return { expenses: entries.slice(0, 3000), truncated: entries.length > 3000 };
+  }
   return {
     ok: true,
     lists: {

@@ -192,3 +192,15 @@ export async function uploadProsperSlip(slip: {
   return callFinanceMaster({ action: "uploadProsperSlip", slip });
 }
 
+
+export async function getReconciliationExpenses(month: string): Promise<{ expenses: ExpenseEntry[]; notice: string }> {
+  if (!(await hasSettleAccess()) || !/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) {
+    return { expenses: [], notice: "Unlock Settle to search Finance Master expenses." };
+  }
+  const result = await callFinanceMaster({ action: "reconciliationExpenses", month });
+  if (Array.isArray(result.expenses)) {
+    return { expenses: result.expenses, notice: result.truncated ? "Finance Master returned the latest 3,000 expenses in the search window." : "" };
+  }
+  const fallback = await getExpenseMeta();
+  return { expenses: fallback.recent, notice: fallback.error || "Only recent expenses are available. Update the Finance Master Apps Script to search the statement month." };
+}

@@ -21,6 +21,8 @@ import type { TaxData } from "./tax-model";
 import { PaymentReceipt } from "./payment-receipt";
 import { getExpenseMeta, submitExpense, type ExpenseMeta, type ExpensePayer } from "./expense-sync";
 import styles from "./preview.module.css";
+import { BankReconciliation } from "./reconciliation/workspace";
+import { invoiceCandidates } from "./reconciliation/candidates";
 
 const salesMasterSheet = "https://docs.google.com/spreadsheets/d/1j_-TGhxNVz0RcGQngkIW_j2F96hRLMAZHqMu8_dtrmg/edit";
 const financeMasterSheet = "https://docs.google.com/spreadsheets/d/1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k/edit";
@@ -32,6 +34,7 @@ const tabs = [
   ["collections", "Collections"],
   ["ledger", "Ledger"],
   ["expenses", "Expenses"],
+  ["reconciliation", "Bank Reconciliation"],
   ["withholding", "Tax Summary"],
 ] as const;
 type Tab = (typeof tabs)[number][0];
@@ -112,6 +115,7 @@ export function FinanceWorkspace({
   canSync: boolean;
 }) {
   const [active, setActive] = useState<Tab>("overview");
+  const [reconciliationOpened, setReconciliationOpened] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [expenseMeta, setExpenseMeta] = useState<ExpenseMeta>();
   const [expPayer, setExpPayer] = useState<ExpensePayer>("Amit");
@@ -244,6 +248,7 @@ export function FinanceWorkspace({
     .slice(0, 4);
 
   function navigate(tab: Tab) {
+    if (tab === "reconciliation") setReconciliationOpened(true);
     setMessage("");
     setActive(tab);
   }
@@ -438,6 +443,12 @@ export function FinanceWorkspace({
 
       <div className={styles.appShell}>
         <div className={styles.mainColumn}>
+          {reconciliationOpened && (
+            <div hidden={active !== "reconciliation"}>
+              <BankReconciliation today={today} invoices={invoiceCandidates(ledger)}
+                invoiceNotice={loading ? "Loading invoice and ledger records…" : masterMessage || (!loadedOnce ? message : "")} />
+            </div>
+          )}
           {active === "overview" && (
             <section className={styles.financePanel}>
               <div className={styles.overviewHero}>

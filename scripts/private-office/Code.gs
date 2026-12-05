@@ -113,12 +113,19 @@ function uploadOffice(p) {
   requireOffice(sameKey(p.key),"Invalid upload reference.");
   const prop="upload-"+p.key, saved=properties().getProperty(prop);
   let s=saved?JSON.parse(saved):null;
-  if(p.op==="start") {
-    requireOffice(p.target && Number.isInteger(p.size) && p.size>0 && p.size<=104857600 && ["application/pdf","image/jpeg","image/png","image/webp","image/heic"].includes(p.mime),"Unsupported file type or size.");
+  if(p.op==="start" || p.op==="reconStart") {
+    requireOffice(p.target && Number.isInteger(p.size) && p.size>0 && p.size<=104857600 && (p.op==="reconStart" || ["application/pdf","image/jpeg","image/png","image/webp","image/heic"].includes(p.mime)),"Unsupported file type or size.");
+    const reconciliation=p.op==="reconStart";
     const isClient=!!p.target.customer;
-    requireOffice((isClient?CLIENT_DOCS:TAX_DOCS).includes(p.category),"Choose a document category.");
-    const dest=isClient?customerPlace(p.target.customer,true,"").folder:taxPlace(p.target,true);
-    const name=p.category+" - "+safeName(p.name);
+    if (reconciliation) requireOffice(["image/png","image/jpeg","image/webp","application/pdf","text/csv","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"].includes(p.mime),"Unsupported reconciliation file.");
+    const dest=reconciliation?reconMonth(p.month,true):isClient?customerPlace(p.target.customer,true,"").folder:taxPlace(p.target,true);
+    if (!reconciliation) requireOffice((isClient?CLIENT_DOCS:TAX_DOCS).includes(p.category),"Choose a document category.");
+    const name=reconciliation?safeName(p.name):p.category+" - "+safeName(p.name);
+
+    if (reconciliation && entries(dest.getFilesByName(name)).some(f=>!f.isTrashed() && f.getDescription()===p.key)) {
+      properties().deleteProperty(prop);
+      return {offset:p.size};
+    }
     if(s) {
       requireOffice(s.folder===dest.getId() && s.name===name && s.size===p.size,"Choose the file again to start a new upload.");
       if(s.offset===s.size) return {offset:s.size};
@@ -134,11 +141,14 @@ function uploadOffice(p) {
     const r=googleFetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable",{method:"post",contentType:"application/json",headers:{"X-Upload-Content-Type":p.mime,"X-Upload-Content-Length":String(p.size)},payload:JSON.stringify({name,description:p.key,parents:[dest.getId()],mimeType:p.mime})});
     const url=r.getHeaders().Location || r.getHeaders().location;
     requireOffice(r.getResponseCode()===200 && url,"Drive could not start the upload.");
-    s={url,name,size:p.size,folder:dest.getId(),mime:p.mime,offset:0,at:Date.now()};
+    s={url,name,size:p.size,folder:dest.getId(),mime:p.mime,offset:0,at:Date.now(),reconciliation};
     for(const [k,v] of Object.entries(properties().getProperties())) if(k.startsWith("upload-") && Date.now()-JSON.parse(v).at>7*86400000)properties().deleteProperty(k);
     properties().setProperty(prop,JSON.stringify(s));return {offset:0};
   }
-  requireOffice(p.op==="chunk" && s,"Start or resume the upload first.");ownerOnly(DriveApp.getFolderById(s.folder));
+  requireOffice((p.op==="chunk" || p.op==="reconChunk") && s,"Start or resume the upload first.");
+  ownerOnly(DriveApp.getFolderById(s.folder));
+  requireOffice((p.op==="reconChunk")===!!s.reconciliation,"Unknown upload.");
+  if (p.op==="reconChunk") requireOffice(reconMonth(p.month,false)?.getId()===s.folder,"Unknown month upload.");
   if(p.offset<s.offset)return {offset:s.offset};
   requireOffice(p.offset===s.offset && typeof p.bytes==="string" && p.bytes.length<3000000,"Invalid upload offset.");
   const bytes=Utilities.base64Decode(p.bytes), end=p.offset+bytes.length;
@@ -146,20 +156,28 @@ function uploadOffice(p) {
   if(!p.offset) {
     const sig=bytes.slice(0,16).map(n=>String.fromCharCode(n&255)).join("");
     const ok={"application/pdf":sig.startsWith("%PDF-"),"image/jpeg":sig.startsWith("\xff\xd8\xff"),"image/png":sig.startsWith("\x89PNG\r\n\x1a\n"),"image/webp":sig.startsWith("RIFF")&&sig.slice(8,12)==="WEBP","image/heic":/^ftyp(heic|heix|mif1|hevc)/.test(sig.slice(4))};
+    ok["text/csv"]=!sig.includes("\x00");
+    ok["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]=sig.startsWith("PK\x03\x04");
     requireOffice(ok[s.mime],"The file contents do not match its document type.");
   }
   const r=googleFetch(s.url,{method:"put",contentType:s.mime,headers:{"Content-Range":"bytes "+p.offset+"-"+(end-1)+"/"+s.size},payload:bytes});
   requireOffice([200,201,308].includes(r.getResponseCode()),"Drive did not confirm this part. Retry the upload.");
-  s.offset=r.getResponseCode()===308?byteOffset(r):s.size;properties().setProperty(prop,JSON.stringify(s));return {offset:s.offset};
+  s.offset=r.getResponseCode()===308?byteOffset(r):s.size;
+  if (s.reconciliation && s.offset===s.size) properties().deleteProperty(prop);
+  else properties().setProperty(prop,JSON.stringify(s));
+  return {offset:s.offset};
 }
 function byteOffset(r) {const range=r.getHeaders().Range || r.getHeaders().range;return range?Number(String(range).split("-")[1])+1:0;}
 function doPost(e) {
   let result;
   try {
     const {secret,payload}=JSON.parse(e.postData.contents);
-    requireOffice(secret && digest(secret)===OFFICE_AUTH_HASH,"Access denied.");
+    const recon=typeof payload?.op==="string" && /^recon[A-Z]/.test(payload.op);
+    const expected=recon?properties().getProperty("RECON_SECRET_SHA256"):
+      typeof OFFICE_AUTH_HASH==="undefined"?null:OFFICE_AUTH_HASH;
+    requireOffice(typeof secret==="string" && expected && digest(secret)===expected,"Access denied.");
     const lock=LockService.getScriptLock();requireOffice(lock.tryLock(25000),"Records are busy. Retry shortly.");
-    try{result=office(payload);}finally{lock.releaseLock();}
+    try{result=recon?reconcile(payload):office(payload);}finally{lock.releaseLock();}
   }catch(error){result={error:String(error.message || "Drive request failed.").slice(0,280)};}
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
