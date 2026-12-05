@@ -431,6 +431,38 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   background: #214c39;
   color: #fff;
 }
+.navTabs button.navBtnProsper {
+  background: #1d5fa7;
+  color: #fff;
+  border-color: #6ea8e8;
+  font-weight: 600;
+}
+.navTabs button.navBtnProsper:hover:not(:disabled) {
+  background: #174f8d;
+  color: #fff;
+}
+.navTabs button.navBtnProsper[aria-pressed="true"] {
+  background: #dbeafe;
+  color: #163f6b;
+  border-color: #3b82f6;
+  font-weight: 700;
+}
+.navTabs button.navBtnRecon {
+  background: #6d3b9e;
+  color: #fff;
+  border-color: #c4a0eb;
+  font-weight: 600;
+}
+.navTabs button.navBtnRecon:hover:not(:disabled) {
+  background: #5a2e85;
+  color: #fff;
+}
+.navTabs button.navBtnRecon[aria-pressed="true"] {
+  background: #ede9fe;
+  color: #4c1d95;
+  border-color: #8b5cf6;
+  font-weight: 700;
+}
 
 /* 2-Column Wide Workspace + Executive Insights Rail */
 .appShell {
@@ -620,6 +652,96 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   font-weight: 600;
 }
 .primaryBtn:hover:not(:disabled) { background: #183a2b !important; }
+.prosperBtn {
+  background: #1d5fa7 !important;
+  color: #fff !important;
+  border-color: #1d5fa7 !important;
+  font-weight: 600;
+}
+.prosperBtn:hover:not(:disabled) { background: #154c88 !important; }
+.reconBtn {
+  background: #6d3b9e !important;
+  color: #fff !important;
+  border-color: #6d3b9e !important;
+  font-weight: 600;
+}
+.reconBtn:hover:not(:disabled) { background: #582d82 !important; }
+.subTabs button.prosperTab {
+  border-color: #93bce8;
+  color: #16487f;
+  background: #eef6ff;
+  font-weight: 600;
+}
+.subTabs button.prosperTab:hover:not(:disabled) {
+  background: #dcecfd;
+}
+.subTabs button.prosperTab[aria-selected="true"] {
+  background: #1d5fa7;
+  color: #fff;
+  border-color: #1d5fa7;
+  font-weight: 700;
+}
+.prosperWorkspace .editor {
+  background: #f5faff;
+  border-color: #bdd6f2;
+}
+.prosperWorkspace .editor h1,
+.prosperWorkspace .editor h2 {
+  color: #163f6b;
+}
+.prosperWorkspace .slipDropzone {
+  border-color: #82b1e3;
+  background: #eaf3fd;
+}
+.prosperWorkspace .slipDropzoneActive {
+  border-color: #1d5fa7;
+  background: #dcebfd;
+}
+.prosperWorkspace .slipDropHeader strong {
+  color: #163f6b;
+}
+.prosperWorkspace .slipDriveLink {
+  background: #e9f3fe;
+  border-color: #b5d2f2;
+}
+.prosperWorkspace .slipDriveLink a {
+  color: #164b85;
+}
+.prosperWorkspace .primaryBtn {
+  background: #1d5fa7 !important;
+  border-color: #1d5fa7 !important;
+}
+.prosperWorkspace .primaryBtn:hover:not(:disabled) {
+  background: #154c88 !important;
+}
+.stampToggle {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #b5beb2;
+  border-radius: 0.45rem;
+  background: #fafaf8;
+  font-weight: 600;
+  color: #183728;
+  cursor: pointer;
+}
+.stampToggle input[type="checkbox"] {
+  width: 1.15rem !important;
+  height: 1.15rem !important;
+  min-height: 0 !important;
+  margin: 0;
+  accent-color: #214c39;
+  cursor: pointer;
+}
+.prosperWorkspace .stampToggle {
+  border-color: #9dc2ea;
+  background: #eef6ff;
+  color: #163f6b;
+}
+.prosperWorkspace .stampToggle input[type="checkbox"] {
+  accent-color: #1d5fa7;
+}
 .inlineActionBtn {
   background: #f4efe6 !important;
   border-color: #85735d !important;

@@ -395,6 +395,28 @@ export function FinanceWorkspace({
     </label>
   );
 
+  const isProsperView = active === "invoice" && invoiceMode === "prosper";
+  const isSalesInvoiceView = active === "invoice" && invoiceMode === "sales";
+  useEffect(() => {
+    const theme = isProsperView ? "prosper" : active === "reconciliation" ? "reconciliation" : "default";
+    document.body.dataset.workspaceTheme = theme;
+    return () => {
+      delete document.body.dataset.workspaceTheme;
+    };
+  }, [active, isProsperView]);
+
+  function openProsper() {
+    setInvoiceMode("prosper");
+    setInvoiceModeSignal((n) => n + 1);
+    navigate("invoice");
+  }
+
+  function openSalesInvoices() {
+    setInvoiceMode("sales");
+    setInvoiceModeSignal((n) => n + 1);
+    navigate("invoice");
+  }
+
   return (
     <>
       <nav className={styles.financeNav} aria-label="Finance workspace">
@@ -430,14 +452,23 @@ export function FinanceWorkspace({
             <button
               key={id}
               type="button"
+              className={id === "reconciliation" ? styles.navBtnRecon : undefined}
               disabled={saving}
-              aria-pressed={active === id}
-              onClick={() => navigate(id)}
+              aria-pressed={id === "invoice" ? isSalesInvoiceView : active === id}
+              onClick={() => (id === "invoice" ? openSalesInvoices() : navigate(id))}
             >
               {label}
-              
             </button>
           ))}
+          <button
+            type="button"
+            className={styles.navBtnProsper}
+            disabled={saving}
+            aria-pressed={isProsperView}
+            onClick={openProsper}
+          >
+            Prosper (Property Mgmt)
+          </button>
         </div>
       </nav>
 
@@ -460,24 +491,13 @@ export function FinanceWorkspace({
                   <button type="button" className={styles.primaryBtn} onClick={() => navigate("input")}>
                     + New Sale
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInvoiceMode("prosper");
-                      setInvoiceModeSignal((n) => n + 1);
-                      navigate("invoice");
-                    }}
-                  >
-                    + Prosper Payout
+                  <button type="button" className={styles.prosperBtn} onClick={openProsper}>
+                    + Prosper Property Mgmt
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInvoiceMode("sales");
-                      setInvoiceModeSignal((n) => n + 1);
-                      navigate("invoice");
-                    }}
-                  >
+                  <button type="button" className={styles.reconBtn} onClick={() => navigate("reconciliation")}>
+                    Bank Reconciliation
+                  </button>
+                  <button type="button" onClick={openSalesInvoices}>
                     Draft Invoice
                   </button>
                   <button
@@ -641,6 +661,7 @@ export function FinanceWorkspace({
               onGoToCollections={jumpToPayment}
               initialMode={invoiceMode}
               modeSignal={invoiceModeSignal}
+              onModeChange={setInvoiceMode}
             />
           </div>
 

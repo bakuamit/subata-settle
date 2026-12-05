@@ -10,6 +10,8 @@ const FINANCE_MASTER_ID = "1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k";
 const DEFAULT_EXPENSE_RECEIPTS_FOLDER_ID = "1TuNM1JAnnGCMWNyWqg5o5uaQS0r8Gx7e";
 const DEFAULT_PROSPER_SLIPS_FOLDER_ID = "1KTAVHXe56BQHjWRjlXsAyCP2KVX6UnIa";
 const DEFAULT_SAVED_INVOICES_FOLDER_ID = "1Ufl6pcoSSd26FjlqULVVyoWKGxnEiaQK";
+const DEFAULT_COMPANY_STAMP_FILE_ID = "1s6kySrumtQh9IHFlmjoQMP3OwpSzMgG7";
+const FALLBACK_COMPANY_STAMP_FILE_ID = "1Zi2o3IPeCQujwWYS1zyeE3Z9T-hmcQzg";
 
 const ENTRY_SHEETS = {
   Amit: "12 Amit Entry",
@@ -29,6 +31,7 @@ function doPost(e) {
       return jsonOut({ error: "Finance Master Ledger is busy. Please retry." });
     }
     try {
+      if (payload.action === "getCompanyStamp") return jsonOut(getCompanyStamp());
       if (payload.action === "uploadProsperSlip") return jsonOut(uploadProsperSlip(payload.slip || {}));
       if (payload.action === "saveInvoicePdf") return jsonOut(saveInvoicePdf(payload.doc || {}));
       const ss = SpreadsheetApp.openById(FINANCE_MASTER_ID);
@@ -272,6 +275,24 @@ function saveInvoicePdf(doc) {
   const pdfBlob = Utilities.newBlob(html, "text/html", baseName + ".html").getAs("application/pdf").setName(pdfName);
   const created = folder.createFile(pdfBlob);
   return { ok: true, pdfUrl: created.getUrl(), fileName: pdfName, overwritten };
+}
+
+function getCompanyStamp() {
+  const configured = PropertiesService.getScriptProperties().getProperty("COMPANY_STAMP_FILE_ID");
+  const candidates = [configured, DEFAULT_COMPANY_STAMP_FILE_ID, FALLBACK_COMPANY_STAMP_FILE_ID].filter(Boolean);
+  for (var i = 0; i < candidates.length; i++) {
+    try {
+      const file = DriveApp.getFileById(candidates[i]);
+      if (file.isTrashed()) continue;
+      const blob = file.getBlob();
+      return {
+        ok: true,
+        mime: blob.getContentType() || "image/png",
+        base64: Utilities.base64Encode(blob.getBytes()),
+      };
+    } catch (_) {}
+  }
+  return { error: "Company stamp file was not found in Google Drive." };
 }
 
 function addExpense(ss, exp) {

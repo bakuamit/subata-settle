@@ -24,7 +24,7 @@ const commission: Omit<Line, "id"> = { description: "Commission", amount: "", ba
 import { profiles, type Developer } from "./vendors";
 const withholdingRates: WithholdingRate[] = [3, 15, 1, 0];
 
-export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections, initialMode = "sales", modeSignal = 0 }: {
+export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections, initialMode = "sales", modeSignal = 0, onModeChange }: {
   initialSale?: SalesCopy;
   savingSale?: boolean;
   invoiceDate: string;
@@ -35,12 +35,17 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   onGoToCollections?: (invoiceNo: string) => void;
   initialMode?: "sales" | "prosper";
   modeSignal?: number;
+  onModeChange?: (mode: "sales" | "prosper") => void;
 }) {
   const nextId = useRef(1 + Math.max(0, ...(initialSale?.lines ?? []).map(line => line.id)));
   const [invoiceMode, setInvoiceMode] = useState<"sales" | "prosper">(initialSale ? "sales" : initialMode);
   useEffect(() => {
     if (modeSignal > 0) setInvoiceMode(initialMode);
   }, [initialMode, modeSignal]);
+  function switchMode(mode: "sales" | "prosper") {
+    setInvoiceMode(mode);
+    onModeChange?.(mode);
+  }
   const [stamp,setStamp]=useState(initialSale?.stamp);
   const [bonusNote,setBonusNote]=useState(initialSale?.bonusNote || "");
   const [bonusType,setBonusType]=useState(initialSale?.bonusType || "Fixed");
@@ -239,11 +244,11 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     const message = reuse ? "New draft copied. Enter the new sale details and save it separately." : "Opened the saved invoice. Click Edit saved invoice to make changes and overwrite it.";
     setSaveState({ invoiceNo, message, saleRef: record.series === "sales" && !reuse ? record.saleRef : undefined });
     if (record.series === "prosper") {
-      setInvoiceMode("prosper");
+      switchMode("prosper");
       setProsperCopy({ ...record, id, invoiceNo, pdfUrl: reuse ? undefined : record.pdfUrl, receivedOn: reuse ? undefined : record.receivedOn, evidenceUrl: reuse ? undefined : record.evidenceUrl, bankReference: reuse ? undefined : record.bankReference, date: reuse ? invoiceDate : record.date });
       return;
     }
-    setInvoiceMode("sales");
+    switchMode("sales");
     setPdfUrl(reuse ? "" : record.pdfUrl || "");
     setDeveloper(Object.hasOwn(profiles, record.developer) && (record.developer !== "prosper" || record.saleInput)
       ? record.developer as Developer : "other");
@@ -449,15 +454,16 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         type="button"
         role="tab"
         aria-selected={invoiceMode === "sales"}
-        onClick={() => setInvoiceMode("sales")}
+        onClick={() => switchMode("sales")}
       >
         Developer Sales Invoice
       </button>
       <button
         type="button"
         role="tab"
+        className={styles.prosperTab}
         aria-selected={invoiceMode === "prosper"}
-        onClick={() => setInvoiceMode("prosper")}
+        onClick={() => switchMode("prosper")}
       >
         Property Management (Prosper)
       </button>

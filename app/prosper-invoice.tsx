@@ -530,7 +530,7 @@ export function ProsperInvoice({
   }
 
   return (
-    <div className={styles.workspace} onPaste={handlePaste}>
+    <div className={`${styles.workspace} ${styles.prosperWorkspace}`} onPaste={handlePaste}>
       <section className={styles.editor}>
         <h1>Property Management · Prosper</h1>
         <p>Attach the SCB bank transfer screenshot to auto-fill Prosper’s twice-monthly VAT-inclusive Tax Invoice / Receipt.</p>
