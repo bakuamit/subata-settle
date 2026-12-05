@@ -10,7 +10,7 @@ import {
   type DragEvent,
   type ReactNode,
 } from "react";
-import { approveInvoice } from "./history-actions";
+import { approveInvoice, checkProsperDuplicate } from "./history-actions";
 import { DirectorStamp } from "./stamp";
 import Image from "next/image";
 import { formatAmount, parseAmount, vatRate } from "./amounts";
@@ -70,6 +70,7 @@ export function ProsperInvoice({
   const activeScan = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualEdits = useRef<{ date?: boolean; period?: boolean }>({});
+  const submittingRef = useRef(false);
 
   const [syncing, startSync] = useTransition();
   const [saved, setSaved] = useState<{ invoiceNo?: string; message?: string; error?: string }>({
@@ -77,6 +78,14 @@ export function ProsperInvoice({
   });
   const [historyStatus, setHistoryStatus] = useState("");
   const [draftPrint, setDraftPrint] = useState(false);
+
+  useEffect(() => {
+    if (initialCopy?.invoiceNo) {
+      setSaved((current) =>
+        current.invoiceNo === initialCopy.invoiceNo ? current : { ...current, invoiceNo: initialCopy.invoiceNo }
+      );
+    }
+  }, [initialCopy?.invoiceNo]);
 
   useEffect(() => {
     const done = () => setDraftPrint(false);
@@ -262,72 +271,113 @@ export function ProsperInvoice({
   }
 
   function saveInvoice() {
+    if (submittingRef.current || invoiceNo) return;
+    submittingRef.current = true;
     startSync(async () => {
-      setSaved((current) => ({ invoiceNo: current.invoiceNo }));
-      let driveUrl = evidenceUrl;
+      try {
+        setSaved((current) => ({ invoiceNo: current.invoiceNo }));
 
-      // Upload attached screenshot directly to Google Drive (never stored in browser or Vercel).
-      if (slip && !driveUrl) {
-        const uploaded = await uploadProsperSlip({
-          invoiceNo: expectedNo || undefined,
-          date: receivedOn || date,
-          periodStart: period.start,
-          periodEnd: period.end,
-          bankReference: bankReference.trim() || undefined,
-          fileBase64: slip.base64,
-          fileName: slip.name,
-          fileMime: slip.mime,
-        });
-        if (uploaded.error || !uploaded.evidenceUrl) {
+        // 1. Check whether this Prosper period / invoice number is already approved before uploading anything to Drive.
+        const existing = await checkProsperDuplicate(period.start, period.end, expectedNo || undefined);
+        if (existing.exists) {
+          if (existing.evidenceUrl) setEvidenceUrl(existing.evidenceUrl);
           setSaved({
             error:
-              (uploaded.error || "Could not upload payment screenshot to Google Drive.") +
-              " Your invoice was not approved yet — please retry or re-deploy the Finance Master Apps Script.",
+              `Already saved: ${existing.invoiceNo} is already approved for this period. Open it from Invoice History instead of saving again.`,
           });
           return;
         }
-        driveUrl = uploaded.evidenceUrl;
-        setEvidenceUrl(driveUrl);
+
+        // 2. Upload attached screenshot directly to Google Drive (never stored in browser or Vercel).
+        let driveUrl = evidenceUrl;
+        if (slip && !driveUrl) {
+          const uploaded = await uploadProsperSlip({
+            invoiceNo: expectedNo || undefined,
+            date: receivedOn || date,
+            periodStart: period.start,
+            periodEnd: period.end,
+            bankReference: bankReference.trim() || undefined,
+            fileBase64: slip.base64,
+            fileName: slip.name,
+            fileMime: slip.mime,
+          });
+          if (uploaded.duplicate) {
+            if (uploaded.evidenceUrl) setEvidenceUrl(uploaded.evidenceUrl);
+            setSlip(null);
+            setSaved({
+              error:
+                (uploaded.error || "This payment slip is already saved in Google Drive. Duplicate upload blocked.") +
+                " The existing Google Drive file has been linked above — click Approve again only if this invoice has not been issued yet.",
+            });
+            return;
+          }
+          if (uploaded.error || !uploaded.evidenceUrl) {
+            setSaved({
+              error:
+                (uploaded.error || "Could not upload payment screenshot to Google Drive.") +
+                " Your invoice was not approved yet — please retry.",
+            });
+            return;
+          }
+          driveUrl = uploaded.evidenceUrl;
+          setEvidenceUrl(driveUrl);
+        }
+
+        // 3. Issue and lock the invoice in Invoice Books.
+        const copy = prosperCopy({ evidenceUrl: driveUrl || undefined });
+        const result = await approveInvoice(copy, confirmed);
+        if (result.error || !result.invoiceNo) {
+          setSaved({ invoiceNo: result.invoiceNo, error: result.error || "Could not approve this invoice." });
+          return;
+        }
+
+        // Lock the final invoice number in UI immediately so "Draft" disappears right away (even while backup runs).
+        if (slip) setSlip(null);
+        setSaved({
+          invoiceNo: result.invoiceNo,
+          message:
+            `Tax invoice / receipt approved (${result.invoiceNo}).` +
+            (driveUrl ? " Payment slip saved to Google Drive." : "") +
+            " Backing up to Sales Master…",
+        });
+
+        // 4. Mirror to Sales Master without risking the already-approved UI state.
+        let backupNote = "";
+        try {
+          const backup = await backupInvoiceToSalesMaster({
+            requestId: copy.id,
+            invoiceNo: result.invoiceNo,
+            series: "prosper",
+            date,
+            customer: "Prosper Hospitality Co., Ltd.",
+            developer: "Prosper",
+            buyer: "",
+            project: "Property Management Revenue Share",
+            unit: "",
+            base: Number(invoice.subtotal) / 100,
+            vat: Number(invoice.vat) / 100,
+            gross: Number(invoice.gross) / 100,
+            wht: 0,
+            net: Number(invoice.gross) / 100,
+            periodStart: period.start,
+            periodEnd: period.end,
+            bankReference: bankReference.trim() || undefined,
+            evidenceUrl: driveUrl || undefined,
+            snapshot: JSON.stringify({ ...copy, invoiceNo: result.invoiceNo, confirmed: true }),
+          });
+          if (backup.backedUp || backup.invoiceNo) backupNote = " Backed up to Sales Master.";
+          else if (backup.error) backupNote = " (Sales Master backup: " + backup.error + ")";
+        } catch {
+          backupNote = " (Sales Master backup unavailable; invoice is still approved.)";
+        }
+
+        const notes: string[] = ["Tax invoice / receipt approved (" + result.invoiceNo + ")."];
+        if (driveUrl) notes.push("Payment slip saved to Google Drive.");
+        if (backupNote) notes.push(backupNote.trim());
+        setSaved({ invoiceNo: result.invoiceNo, message: notes.join(" ") });
+      } finally {
+        submittingRef.current = false;
       }
-
-      const copy = prosperCopy({ evidenceUrl: driveUrl || undefined });
-      const result = await approveInvoice(copy, confirmed);
-      if (result.error || !result.invoiceNo) {
-        setSaved({ invoiceNo: result.invoiceNo, error: result.error || "Could not approve this invoice." });
-        return;
-      }
-
-      // Free the in-memory screenshot immediately after approval & Drive upload.
-      if (slip) setSlip(null);
-
-      const backup = await backupInvoiceToSalesMaster({
-        requestId: copy.id,
-        invoiceNo: result.invoiceNo,
-        series: "prosper",
-        date,
-        customer: "Prosper Hospitality Co., Ltd.",
-        developer: "Prosper",
-        buyer: "",
-        project: "Property Management Revenue Share",
-        unit: "",
-        base: Number(invoice.subtotal) / 100,
-        vat: Number(invoice.vat) / 100,
-        gross: Number(invoice.gross) / 100,
-        wht: 0,
-        net: Number(invoice.gross) / 100,
-        periodStart: period.start,
-        periodEnd: period.end,
-        bankReference: bankReference.trim() || undefined,
-        evidenceUrl: driveUrl || undefined,
-        snapshot: JSON.stringify({ ...copy, invoiceNo: result.invoiceNo, confirmed: true }),
-      });
-
-      const notes: string[] = ["Tax invoice / receipt approved (" + result.invoiceNo + ")."];
-      if (driveUrl) notes.push("Payment slip saved to Google Drive.");
-      if (backup.backedUp || backup.invoiceNo) notes.push("Backed up to Sales Master.");
-      else if (backup.error) notes.push("(Sales Master backup: " + backup.error + ")");
-
-      setSaved({ invoiceNo: result.invoiceNo, message: notes.join(" ") });
     });
   }
 
@@ -502,10 +552,11 @@ export function ProsperInvoice({
           )}
           <button
             type="button"
+            className={invoiceNo ? styles.primaryBtn : undefined}
             disabled={!canPrint || syncing}
             onClick={invoiceNo ? () => window.print() : printCurrent}
           >
-            {invoiceNo ? "Print invoice / Save as PDF" : "Print draft / Save PDF"}
+            {invoiceNo ? "Print final invoice / Save as PDF" : "Print draft / Save PDF"}
           </button>
           {canSync && !invoiceNo && (
             <>
@@ -541,7 +592,7 @@ export function ProsperInvoice({
 
       <article
         className={invoiceNo ? styles.invoice : styles.invoice + (draftPrint ? "" : " " + styles.draftPreview)}
-        aria-label="Prosper tax invoice and receipt draft"
+        aria-label={invoiceNo ? "Prosper tax invoice and receipt" : "Prosper tax invoice and receipt draft"}
       >
         <header className={styles.invoiceHeader}>
           <div>
@@ -559,10 +610,10 @@ export function ProsperInvoice({
             <p>
               <strong>Tax Invoice / Receipt</strong>
             </p>
-            {!invoiceNo && <p>ฉบับร่าง / Draft</p>}
+            {!invoiceNo && <p className={styles.noPrint}>ฉบับร่าง / Draft</p>}
             <p>
               <strong>เลขที่ใบแจ้งหนี้ / Invoice Number</strong>{" "}
-              {invoiceNo ?? (expectedNo ? expectedNo + " (Draft)" : "Pending issue")}
+              {invoiceNo || expectedNo || "Pending issue"}
             </p>
             <p>
               <strong>วันที่ / Date</strong> {formatInvoiceDate(date)}

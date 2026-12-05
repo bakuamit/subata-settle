@@ -178,6 +178,28 @@ export async function bookOverview() {
   return { ...result, rows: result.rows?.filter((r) => !r.deleted) };
 }
 
+export async function checkProsperDuplicate(periodStart: string, periodEnd: string, expectedNo?: string) {
+  if (!(await hasSettleAccess())) return { exists: false as const };
+  try {
+    const result = await books("list");
+    const active = (result.rows || []).filter((r) => !r.deleted && r.number);
+    const match = active.find(
+      (r) =>
+        (expectedNo && r.number === expectedNo) ||
+        (r.periodStart === periodStart && r.periodEnd === periodEnd)
+    );
+    if (!match) return { exists: false as const };
+    const payment = (match.payments || []).find((p) => p.evidenceUrl);
+    return {
+      exists: true as const,
+      invoiceNo: match.number,
+      evidenceUrl: payment?.evidenceUrl,
+    };
+  } catch {
+    return { exists: false as const };
+  }
+}
+
 export async function setTaxPaid(month: string, date: string) {
   return books("tax", { month, date });
 }

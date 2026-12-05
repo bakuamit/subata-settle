@@ -568,7 +568,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
       </article>
     </div>
     <div hidden={invoiceMode !== "prosper"}>
-      <ProsperInvoice key={prosperCopy?.id ?? draftId}
+      <ProsperInvoice key={`${prosperCopy?.id ?? draftId}-${prosperCopy?.invoiceNo ?? "draft"}`}
         invoiceDate={invoiceDate} draftId={prosperCopy?.id ?? draftId} bankAccount={prosperBankAccount}
         canSync={canSync} initialCopy={prosperCopy} />
     </div>

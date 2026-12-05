@@ -172,16 +172,48 @@ function uploadProsperSlip(slip) {
   const allowedMimes = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/tiff"];
   if (allowedMimes.indexOf(mime.toLowerCase()) === -1) return { error: "Unsupported image format." };
 
-  const bytes = Utilities.base64Decode(base64);
   const ext = mime === "image/png" ? ".png" : mime === "image/webp" ? ".webp" : ".jpg";
-  const parts = [
-    String(slip.invoiceNo || "Prosper").trim(),
-    String(slip.date || "").trim(),
-    String(slip.bankReference || "").trim(),
-  ].filter(Boolean);
+  const invPart = String(slip.invoiceNo || "").trim();
+  const datePart = String(slip.date || "").trim();
+  const refPart = String(slip.bankReference || "").trim();
+  const parts = [invPart || "Prosper", datePart, refPart].filter(Boolean);
   const safeName = (parts.join("_") || "prosper-payment-slip").replace(/[^A-Za-z0-9._-]/g, "_") + ext;
-  const blob = Utilities.newBlob(bytes, mime, safeName);
   const folder = getProsperSlipsFolder();
+
+  // Block duplicates: check exact filename, same invoiceNo prefix, or same bankReference.
+  const exactMatches = folder.getFilesByName(safeName);
+  if (exactMatches.hasNext()) {
+    const existing = exactMatches.next();
+    return {
+      ok: false,
+      duplicate: true,
+      error: "Already saved in Google Drive (" + existing.getName() + "). Duplicate upload blocked.",
+      evidenceUrl: existing.getUrl(),
+      fileName: existing.getName(),
+    };
+  }
+  const safeInvPrefix = invPart ? invPart.replace(/[^A-Za-z0-9._-]/g, "_") + "_" : "";
+  const safeRefToken = refPart ? refPart.replace(/[^A-Za-z0-9._-]/g, "_") : "";
+  if (safeInvPrefix || safeRefToken) {
+    const allFiles = folder.getFiles();
+    while (allFiles.hasNext()) {
+      const f = allFiles.next();
+      if (f.isTrashed()) continue;
+      const name = f.getName();
+      if ((safeInvPrefix && name.indexOf(safeInvPrefix) === 0) || (safeRefToken && name.indexOf(safeRefToken) !== -1)) {
+        return {
+          ok: false,
+          duplicate: true,
+          error: "Already saved in Google Drive (" + name + "). Duplicate upload blocked.",
+          evidenceUrl: f.getUrl(),
+          fileName: name,
+        };
+      }
+    }
+  }
+
+  const bytes = Utilities.base64Decode(base64);
+  const blob = Utilities.newBlob(bytes, mime, safeName);
   const file = folder.createFile(blob);
   return { ok: true, evidenceUrl: file.getUrl(), fileName: safeName };
 }
