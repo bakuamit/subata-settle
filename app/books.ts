@@ -12,6 +12,8 @@ export type BookRow = {
   vat?: string;
   wht?: string;
   net?: string;
+  periodStart?: string;
+  periodEnd?: string;
   payments: { id: string; ref: string; amount: string; date: string; bankReference?: string; evidenceUrl?: string }[];
 };
 

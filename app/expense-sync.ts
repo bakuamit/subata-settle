@@ -186,7 +186,7 @@ export async function uploadProsperSlip(slip: {
   fileBase64: string;
   fileName: string;
   fileMime: string;
-}): Promise<{ ok?: boolean; evidenceUrl?: string; fileName?: string; error?: string }> {
+}): Promise<{ ok?: boolean; duplicate?: boolean; evidenceUrl?: string; fileName?: string; error?: string }> {
   if (!(await hasSettleAccess())) return { error: "Unlock Subata Settle before uploading to Google Drive." };
   if (!slip.fileBase64 || !slip.fileMime) return { error: "Attach a payment screenshot first." };
   return callFinanceMaster({ action: "uploadProsperSlip", slip });
