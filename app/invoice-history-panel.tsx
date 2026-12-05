@@ -45,9 +45,10 @@ export async function saveToInvoiceHistory(copy: InvoiceCopy) {
   return shared ? "Saved to shared Invoice History." : "Saved to Invoice History on this browser.";
 }
 
-export function InvoiceHistoryPanel({ onOpen, series }: {
+export function InvoiceHistoryPanel({ onOpen, series, refreshSignal = 0 }: {
   onOpen: (record: EditableInvoice, reuse: boolean, print?: boolean) => void;
   series?: "sales" | "prosper";
+  refreshSignal?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -83,6 +84,13 @@ export function InvoiceHistoryPanel({ onOpen, series }: {
     });
   }
 
+  useEffect(() => {
+    if (refreshSignal > 0 && expanded) {
+      load(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSignal]);
+
   const visibleItems = series ? items.filter(record => record.series === series) : items;
   const heading = series === "prosper"
     ? "Saved Invoices · Property Management"
@@ -100,10 +108,17 @@ export function InvoiceHistoryPanel({ onOpen, series }: {
       className={`${styles.historyPanel} ${series === "prosper" ? styles.prosperHistoryPanel : ""}`}
       aria-label={heading}
     >
-      <button type="button" aria-expanded={expanded} onClick={() => {
-        if (!expanded) load(true);
-        setExpanded(!expanded);
-      }}>{heading}</button>
+      <div className={styles.historyHeader}>
+        <button type="button" aria-expanded={expanded} onClick={() => {
+          if (!expanded) load(true);
+          setExpanded(!expanded);
+        }}>{heading}</button>
+        {expanded && (
+          <button type="button" disabled={pending} onClick={() => load(true)}>
+            {pending ? "Refreshing…" : "Refresh list"}
+          </button>
+        )}
+      </div>
       {expanded && <>
         <p>{shared ? "Shared invoice history" : "Saved on this browser"}</p>
         <p>Open any saved invoice to view, print, or edit &amp; overwrite it in place (keeping only the latest version). Copy starts a separate draft for a new invoice.</p>

@@ -24,11 +24,12 @@ const commission: Omit<Line, "id"> = { description: "Commission", amount: "", ba
 import { profiles, type Developer } from "./vendors";
 const withholdingRates: WithholdingRate[] = [3, 15, 1, 0];
 
-export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections, initialMode = "sales", modeSignal = 0, onModeChange }: {
+export function InvoicePreview({ invoiceDate, draftId, prosperDraftId: initialProsperDraftId, bankAccount, prosperBankAccount, canSync, initialSale, savingSale, onGoToCollections, initialMode = "sales", modeSignal = 0, onModeChange }: {
   initialSale?: SalesCopy;
   savingSale?: boolean;
   invoiceDate: string;
   draftId: string;
+  prosperDraftId?: string;
   bankAccount: string;
   prosperBankAccount: string;
   canSync: boolean;
@@ -39,6 +40,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
 }) {
   const nextId = useRef(1 + Math.max(0, ...(initialSale?.lines ?? []).map(line => line.id)));
   const [invoiceMode, setInvoiceMode] = useState<"sales" | "prosper">(initialSale ? "sales" : initialMode);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   useEffect(() => {
     if (modeSignal > 0) setInvoiceMode(initialMode);
   }, [initialMode, modeSignal]);
@@ -68,7 +70,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   }>>>({});
   const [developer, setDeveloper] = useState<Developer | "">(initialSale?.developer as Developer || "");
   const [prosperCopy, setProsperCopy] = useState<ProsperCopy>();
-  const [prosperDraftId, setProsperDraftId] = useState(draftId);
+  const [prosperDraftId, setProsperDraftId] = useState(initialProsperDraftId || draftId);
   const [prosperSession, setProsperSession] = useState(0);
   const [prosperOpenMessage, setProsperOpenMessage] = useState("");
   const [prosperAutoPrint, setProsperAutoPrint] = useState(0);
@@ -224,6 +226,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         if (packedStamp !== stamp) setStamp(packedStamp);
         const message = await saveToInvoiceHistory({ ...salesCopy(), stamp: packedStamp });
         setSaveState(state => ({ ...state, message }));
+        setHistoryRefresh((n) => n + 1);
         if (print) window.print();
       } catch (error) {
         setSaveState(state => ({ ...state, message: error instanceof Error ? error.message : "Could not save this invoice." }));
@@ -307,6 +310,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         return;
       }
       updateLocalInvoiceRecord(r.record);
+      setHistoryRefresh((n) => n + 1);
       setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: `Invoice approved (${r.invoiceNo}). Saving PDF to Google Drive & backing up…` }));
 
       let savedPdfUrl = pdfUrl;
@@ -325,6 +329,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
             pdfNote = " Invoice PDF saved to Google Drive (Saved Invoices).";
             const withPdf = await updateApprovedInvoice({ ...copy, invoiceNo: r.invoiceNo, pdfUrl: savedPdfUrl });
             updateLocalInvoiceRecord(withPdf.record);
+            setHistoryRefresh((n) => n + 1);
           } else if (pdfRes.error) {
             pdfNote = " (Drive PDF: " + pdfRes.error + ")";
           }
@@ -411,6 +416,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         return;
       }
       updateLocalInvoiceRecord(r.record);
+      setHistoryRefresh((n) => n + 1);
 
       const commissionGross = printedLines
         .filter(({ line }) => line.method === "percentage")
@@ -500,7 +506,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         Property Management (Prosper)
       </button>
     </div>
-    <InvoiceHistoryPanel series={invoiceMode} onOpen={openHistory} />
+    <InvoiceHistoryPanel series={invoiceMode} refreshSignal={historyRefresh} onOpen={openHistory} />
     <div hidden={invoiceMode === "prosper"} className={styles.workspace}>
       <section className={styles.editor}>
         <h1>Subata Settle</h1>
@@ -809,6 +815,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         onAutoPrintConsumed={() => setProsperAutoPrint(0)}
         onGoToCollections={onGoToCollections}
         onNewInvoice={startNewProsperInvoice}
+        onSaved={() => setHistoryRefresh((n) => n + 1)}
       />
     </div>
     </>

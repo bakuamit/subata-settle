@@ -135,8 +135,12 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
   };
   const op = overwriteApproved ? "update" : approve ? "approve" : "save";
   const result = await books(op, payload).catch((error: unknown) => {
-    if (approve || overwriteApproved || !sale?.saleInput || !(error instanceof Error) ||
-        !["Invoice storage is unavailable.", "Invoice storage did not confirm the request. Retry this same draft safely."].includes(error.message)) {
+    const unavailable = error instanceof Error && error.message === "Invoice storage is unavailable.";
+    const unconfirmedSale =
+      Boolean(sale?.saleInput) &&
+      error instanceof Error &&
+      error.message === "Invoice storage did not confirm the request. Retry this same draft safely.";
+    if (approve || overwriteApproved || (!unavailable && !unconfirmedSale)) {
       throw error;
     }
     // The encrypted draft can still be reviewed and retried under the same ID.

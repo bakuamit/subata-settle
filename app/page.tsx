@@ -67,7 +67,12 @@ export default async function BillingPage({ searchParams }: {
           <button type="submit">Lock Settle</button>
         </form>
       )}
-      <FinanceWorkspace today={invoiceDate} draftId={randomUUID()} canSync={canSync} />
+      <FinanceWorkspace
+        today={invoiceDate}
+        draftId={randomUUID()}
+        prosperDraftId={randomUUID()}
+        canSync={canSync}
+      />
     </>
   );
 }

@@ -264,7 +264,13 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   border: 1px solid #ded5c7;
   border-radius: 0.75rem;
 }
-.historyPanel > button, .historyActions button {
+.historyHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.historyHeader button, .historyPanel > button, .historyActions button {
   border: 1px solid #85735d;
   border-radius: 0.35rem;
   background: #fff;
@@ -288,7 +294,9 @@ fieldset.fields { padding: 0.75rem; border: 1px solid #d9dcd6; border-radius: 0.
   background: #f5faff;
   border-color: #bdd6f2;
 }
-.prosperHistoryPanel > button, .prosperHistoryPanel .historyActions button {
+.prosperHistoryPanel .historyHeader button,
+.prosperHistoryPanel > button,
+.prosperHistoryPanel .historyActions button {
   border-color: #7daee3;
   color: #163f6b;
 }

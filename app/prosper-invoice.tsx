@@ -47,6 +47,7 @@ export function ProsperInvoice({
   onAutoPrintConsumed,
   onGoToCollections,
   onNewInvoice,
+  onSaved,
 }: {
   developerField?: ReactNode;
   invoiceDate: string;
@@ -59,6 +60,7 @@ export function ProsperInvoice({
   onAutoPrintConsumed?: () => void;
   onGoToCollections?: (invoiceNo: string) => void;
   onNewInvoice?: () => void;
+  onSaved?: () => void;
 }) {
   const [date, setDate] = useState(initialCopy?.date ?? invoiceDate);
   const [period, setPeriod] = useState(
@@ -319,6 +321,7 @@ export function ProsperInvoice({
         const packedStamp = await compactStamp(stamp);
         if (packedStamp !== stamp) setStamp(packedStamp);
         setHistoryStatus(await saveToInvoiceHistory(prosperCopy({ stamp: packedStamp })));
+        onSaved?.();
         if (print) printCurrent();
       } catch (error) {
         setHistoryStatus(error instanceof Error ? error.message : "Could not save this invoice.");
@@ -339,7 +342,7 @@ export function ProsperInvoice({
           if (existing.evidenceUrl) setEvidenceUrl(existing.evidenceUrl);
           setSaved({
             error:
-              `Already saved: ${existing.invoiceNo} is already approved for this period. Open it from Invoice History instead of saving again.`,
+              `Already saved: ${existing.invoiceNo} is already approved for this period. Open it from Saved Invoices · Property Management instead of saving again.`,
           });
           return;
         }
@@ -389,6 +392,7 @@ export function ProsperInvoice({
           return;
         }
         updateLocalInvoiceRecord(result.record);
+        onSaved?.();
 
         // Lock the final invoice number in UI immediately so "Draft" disappears right away (even while PDF & backup run).
         if (slip) setSlip(null);
@@ -421,6 +425,7 @@ export function ProsperInvoice({
                 pdfUrl: savedPdfUrl,
               });
               updateLocalInvoiceRecord(withPdf.record);
+              onSaved?.();
             } else if (pdfRes.error) {
               pdfNote = "(Drive PDF: " + pdfRes.error + ")";
             }
@@ -512,6 +517,7 @@ export function ProsperInvoice({
           return;
         }
         updateLocalInvoiceRecord(result.record);
+        onSaved?.();
 
         // 3. Overwrite the single row in Sales Master Invoice Register.
         let backupNote = "";
@@ -742,38 +748,46 @@ export function ProsperInvoice({
             {invoiceNo ? "Print final invoice / Save as PDF" : "Print draft / Save PDF"}
           </button>
         </div>
-        {canSync && !invoiceNo && (
-          <>
-            <div className={styles.fields}>
-              <label className={styles.stampToggle}>
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(event) => setConfirmed(event.target.checked)}
-                />
-                Prosper payment received &amp; details verified
-              </label>
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                disabled={!canPrint || !receivedOn || receivedOn > invoiceDate || !confirmed || syncing || scanning}
-                onClick={saveInvoice}
-              >
-                {syncing ? "Saving & approving to Drive…" : "Save numbered invoice / Approve"}
-              </button>
-            </div>
-            <p className={styles.privacyNote}>
-              Approval assigns and saves the invoice number, saves the payment slip &amp; PDF copy to Google Drive
-              (Saved Invoices), and adds the taxes to Tax Summary.
-            </p>
-            {!receivedOn && (
-              <p role="alert">
-                Enter the bank receipt date above (or upload the SCB payment screenshot), then select Save numbered
-                invoice / Approve to assign and save the invoice number.
+        {canSync && !invoiceNo && (() => {
+          const missing: string[] = [];
+          if (!receivedOn) missing.push("bank receipt date");
+          else if (receivedOn > invoiceDate) missing.push("valid bank receipt date (not after today)");
+          if (!date) missing.push("invoice date");
+          if (!validPeriod) missing.push("valid period start & end date");
+          if (!(invoice.gross > BigInt(0))) missing.push("amount received (THB)");
+          if (!confirmed) missing.push("confirmation checkbox above");
+          return (
+            <>
+              <div className={styles.fields}>
+                <label className={styles.stampToggle}>
+                  <input
+                    type="checkbox"
+                    checked={confirmed}
+                    onChange={(event) => setConfirmed(event.target.checked)}
+                  />
+                  Prosper payment received &amp; details verified
+                </label>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={missing.length > 0 || syncing || scanning}
+                  onClick={saveInvoice}
+                >
+                  {syncing ? "Saving & approving to Drive…" : "Save numbered invoice / Approve"}
+                </button>
+              </div>
+              <p className={styles.privacyNote}>
+                Approval assigns and saves the invoice number, saves the payment slip &amp; PDF copy to Google Drive
+                (Saved Invoices), and adds the taxes to Tax Summary.
               </p>
-            )}
-          </>
-        )}
+              {missing.length > 0 && (
+                <p role="alert">
+                  To save a numbered invoice, complete: {missing.join(", ")}.
+                </p>
+              )}
+            </>
+          );
+        })()}
         {invoiceNo && (
           <div className={styles.actions} style={{ marginTop: "0.85rem" }}>
             {canSync && !editing && (

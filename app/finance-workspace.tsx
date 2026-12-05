@@ -107,10 +107,12 @@ function draftEmail(email: string, subject: string, body: string) {
 
 export function FinanceWorkspace({
   draftId,
+  prosperDraftId,
   today,
   canSync,
 }: {
   draftId: string;
+  prosperDraftId?: string;
   today: string;
   canSync: boolean;
 }) {
@@ -654,6 +656,7 @@ export function FinanceWorkspace({
               initialSale={sale}
               savingSale={savingSale}
               draftId={sale?.id || draftId}
+              prosperDraftId={prosperDraftId}
               invoiceDate={today}
               bankAccount="795-169-806-0"
               prosperBankAccount="877-7-54176-7"
