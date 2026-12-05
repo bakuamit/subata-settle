@@ -57,23 +57,27 @@ function settleIssue(master, invoice) {
   }
   const register = master.getSheetByName("Invoice Register");
   const records = register.getDataRange().getValues().slice(1);
-  // Idempotent check by invoiceNo or requestId
-  const prior = records.find(row => (invoice.invoiceNo && row[0] === invoice.invoiceNo) || row[1] === invoice.requestId);
-  if (prior) {
-    return { invoiceNo: prior[0], backedUp: true };
+  // Idempotent check by invoiceNo or requestId — overwrite existing row in place when requested.
+  const priorIndex = records.findIndex(row => (invoice.invoiceNo && row[0] === invoice.invoiceNo) || row[1] === invoice.requestId);
+  if (priorIndex !== -1 && !invoice.overwrite) {
+    return { invoiceNo: records[priorIndex][0], backedUp: true };
   }
   const month = date.slice(0, 7);
   const sameMonth = records.filter(row => row[2] === invoice.series && row[3] === month);
-  const sequence = Math.max(0, ...sameMonth.map(row => Number(row[4]) || 0)) + 1;
+  const sequence = priorIndex !== -1 && Number(records[priorIndex][4])
+    ? Number(records[priorIndex][4])
+    : Math.max(0, ...sameMonth.map(row => Number(row[4]) || 0)) + 1;
   const secondHalf = isProsper && Number(date.slice(8, 10)) > 15;
   const fallbackNo = isProsper
     ? "INV-" + month + (secondHalf ? "B-002" : "A-001")
     : "INV-" + month + String(sequence).padStart(3, "0");
   // Preserve the exact invoice number assigned by invoice-books.gs when provided
-  const invoiceNo = invoice.invoiceNo ? String(invoice.invoiceNo).trim() : fallbackNo;
+  const invoiceNo = priorIndex !== -1 && records[priorIndex][0]
+    ? String(records[priorIndex][0]).trim()
+    : (invoice.invoiceNo ? String(invoice.invoiceNo).trim() : fallbackNo);
 
   const requests = [];
-  let saleRef = invoice.saleRef || "";
+  let saleRef = invoice.saleRef || (priorIndex !== -1 ? String(records[priorIndex][7] || "") : "");
   if (!isProsper && invoice.project && invoice.unit) {
     const sales = master.getSheetByName("Client Sales");
     const data = sales.getDataRange().getValues().slice(2);
@@ -103,13 +107,16 @@ function settleIssue(master, invoice) {
       ]));
     }
   }
-  requests.push(settleCells(register.getSheetId(), register.getLastRow(), 0, [
+  const targetRowIndex = priorIndex !== -1 ? priorIndex + 1 : register.getLastRow();
+  const priorReceived = priorIndex !== -1 ? records[priorIndex][16] : "";
+  const priorDiff = priorIndex !== -1 ? records[priorIndex][17] : "";
+  requests.push(settleCells(register.getSheetId(), targetRowIndex, 0, [
     invoiceNo, invoice.requestId, invoice.series, month, sequence, invoice.date, invoice.customer, saleRef,
     invoice.buyer || "", invoice.project || "", invoice.unit || "", invoice.base, invoice.vat, invoice.gross, invoice.wht, invoice.net,
-    isProsper ? invoice.gross : "", "", invoice.periodStart || "", invoice.periodEnd || "", invoice.snapshot || "",
+    isProsper ? invoice.gross : priorReceived, isProsper ? "" : priorDiff, invoice.periodStart || "", invoice.periodEnd || "", invoice.snapshot || "",
   ]));
   Sheets.Spreadsheets.batchUpdate({ requests }, SETTLE_MASTER);
-  return { invoiceNo, backedUp: true };
+  return { invoiceNo, backedUp: true, overwritten: priorIndex !== -1 };
 }
 
 function settleReceipt(master, receipt) {
@@ -196,7 +203,7 @@ function settleInvoiceHistory(master, incoming) {
         !/^[A-Za-z0-9_.-]+$/.test(entry.token)) continue;
     const i = index.get(entry.id);
     const current = i === undefined ? null : rows[i];
-    if (current && (current[2] === 1 || Number(current[1]) >= entry.savedAt)) continue;
+    if (current && Number(current[1]) >= entry.savedAt) continue;
     const next = [entry.id, entry.savedAt, entry.issued ? 1 : 0, entry.token];
     const position = i === undefined ? rows.length : i;
     index.set(entry.id, position);

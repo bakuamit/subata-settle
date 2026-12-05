@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { approveInvoice } from "./history-actions";
+import { approveInvoice, updateApprovedInvoice } from "./history-actions";
 import { Salesperson } from "./salesperson";
 import { DirectorStamp } from "./stamp";
 import Image from "next/image";
@@ -13,7 +13,9 @@ import { InvoiceAmountInWords, InvoicePaymentDetails } from "./invoice-details";
 import { ProsperInvoice } from "./prosper-invoice";
 import { formatInvoiceDate } from "./invoice-format";
 import { backupInvoiceToSalesMaster, syncInvoice, syncReceipt } from "./sheets-sync";
-import { InvoiceHistoryPanel, saveToInvoiceHistory } from "./invoice-history-panel";
+import { saveInvoicePdfToDrive } from "./expense-sync";
+import { InvoiceHistoryPanel, saveToInvoiceHistory, updateLocalInvoiceRecord } from "./invoice-history-panel";
+import { buildInvoicePdfHtml } from "./invoice-pdf-html";
 import type { EditableInvoice, InvoiceDetails, InvoiceLine as Line, ProsperCopy, SalesCopy } from "./history-types";
 import { cents, paymentSchedule } from "./sale-pricing";
 import styles from "./preview.module.css";
@@ -65,8 +67,13 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     saleRef?: string; invoiceNo?: string; paymentInvoice?: string; message?: string;
     receiptDate?: string; cash?: string; charges?: string; receiptId?: string;
   }>({ message: initialSale ? "Enter the invoice date, review, then approve to assign a number." : undefined });
+  const [pdfUrl, setPdfUrl] = useState(initialSale?.pdfUrl || "");
+  const [editing, setEditing] = useState(false);
+  const editSnapshot = useRef<SalesCopy | null>(null);
+  const salesArticleRef = useRef<HTMLElement>(null);
   const [syncing, startSync] = useTransition();
   const invoiceNo = saveState.invoiceNo;
+  const locked = Boolean(invoiceNo) && !editing;
   const [billTo, setBillTo] = useState(initialSale?.billTo || "");
   const [details, setDetails] = useState<InvoiceDetails>(initialSale ? {...initialSale.details,date:initialSale.details.date || invoiceDate} : initialDetails);
   const [sellingPriceText, setSellingPriceText] = useState(initialSale?.sellingPriceText || "");
@@ -168,11 +175,37 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     </label>
   );
 
-  function salesCopy(number = invoiceNo): SalesCopy {
+  function salesCopy(number = invoiceNo, nextPdfUrl = pdfUrl): SalesCopy {
     return {
-      id: details.draftId, invoiceNo: number, series: "sales", developer, billTo, saleInput,
+      id: details.draftId, invoiceNo: number, pdfUrl: nextPdfUrl || undefined, series: "sales", developer, billTo, saleInput,
       saleRef: saveState.saleRef, stamp,bonusType,bonusNote,subAgent,sansiriTerms, details, sellingPriceText, priceBasis, customPriceText, withholding, lines,
     };
+  }
+
+  function startEditing() {
+    editSnapshot.current = salesCopy();
+    setEditing(true);
+    setSaveState((state) => ({ ...state, message: undefined }));
+  }
+
+  function cancelEditing() {
+    const snap = editSnapshot.current;
+    if (snap) {
+      setBillTo(snap.billTo);
+      setDetails(snap.details);
+      setSellingPriceText(snap.sellingPriceText);
+      setPriceBasis(snap.priceBasis);
+      setCustomPriceText(snap.customPriceText);
+      setWithholding(snap.withholding);
+      setStamp(snap.stamp);
+      setBonusNote(snap.bonusNote || "");
+      setBonusType(snap.bonusType || "Fixed");
+      setSubAgent(snap.subAgent);
+      setLines(snap.lines);
+      setPdfUrl(snap.pdfUrl || "");
+    }
+    setEditing(false);
+    setSaveState((state) => ({ ...state, message: "Edit cancelled — original saved invoice restored." }));
   }
 
   function storeDraft(print = false) {
@@ -188,6 +221,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
   }
 
   function openHistory(record: EditableInvoice, reuse: boolean, print = false) {
+    setEditing(false);
     if (record.series === "sales" && !record.invoiceNo && record.saleInput &&
         (record.developer === "sansiri" || (record.developer === "canvaz" && /canvaz.*palette/i.test(record.details.reference))) &&
         !record.sansiriTerms) {
@@ -202,14 +236,15 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
     confirmTax(false);
     const id = reuse ? crypto.randomUUID() : record.id;
     const invoiceNo = reuse ? undefined : record.invoiceNo;
-    const message = reuse ? "New draft copied. Enter the new sale details and save it separately." : "Opened the saved invoice with its recorded fees.";
+    const message = reuse ? "New draft copied. Enter the new sale details and save it separately." : "Opened the saved invoice. Click Edit saved invoice to make changes and overwrite it.";
     setSaveState({ invoiceNo, message, saleRef: record.series === "sales" && !reuse ? record.saleRef : undefined });
     if (record.series === "prosper") {
       setInvoiceMode("prosper");
-      setProsperCopy({ ...record, id, invoiceNo, receivedOn: reuse ? undefined : record.receivedOn, evidenceUrl: reuse ? undefined : record.evidenceUrl, bankReference: reuse ? undefined : record.bankReference, date: reuse ? invoiceDate : record.date });
+      setProsperCopy({ ...record, id, invoiceNo, pdfUrl: reuse ? undefined : record.pdfUrl, receivedOn: reuse ? undefined : record.receivedOn, evidenceUrl: reuse ? undefined : record.evidenceUrl, bankReference: reuse ? undefined : record.bankReference, date: reuse ? invoiceDate : record.date });
       return;
     }
     setInvoiceMode("sales");
+    setPdfUrl(reuse ? "" : record.pdfUrl || "");
     setDeveloper(Object.hasOwn(profiles, record.developer) && (record.developer !== "prosper" || record.saleInput)
       ? record.developer as Developer : "other");
     setBillTo(record.billTo);
@@ -232,38 +267,154 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: r.error || "Could not approve invoice." }));
         return;
       }
+      updateLocalInvoiceRecord(r.record);
+      setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: `Invoice approved (${r.invoiceNo}). Saving PDF to Google Drive & backing up…` }));
+
+      let savedPdfUrl = pdfUrl;
+      let pdfNote = "";
+      try {
+        const html = await buildInvoicePdfHtml(salesArticleRef.current, r.invoiceNo);
+        if (html) {
+          const pdfRes = await saveInvoicePdfToDrive({
+            invoiceNo: r.invoiceNo,
+            label: profile?.name || developer || billTo,
+            html,
+          });
+          if (pdfRes.pdfUrl) {
+            savedPdfUrl = pdfRes.pdfUrl;
+            setPdfUrl(savedPdfUrl);
+            pdfNote = " Invoice PDF saved to Google Drive (Saved Invoices).";
+            const withPdf = await updateApprovedInvoice({ ...copy, invoiceNo: r.invoiceNo, pdfUrl: savedPdfUrl });
+            updateLocalInvoiceRecord(withPdf.record);
+          } else if (pdfRes.error) {
+            pdfNote = " (Drive PDF: " + pdfRes.error + ")";
+          }
+        }
+      } catch {
+        pdfNote = " (Drive PDF export unavailable; you can still Print / Save as PDF.)";
+      }
+
       const commissionGross = printedLines
         .filter(({ line }) => line.method === "percentage")
         .reduce((sum, { amount }) => sum + (amount ? amount.gross : BigInt(0)), BigInt(0));
       const bonusGross = invoice.gross - commissionGross;
-      const backup = await backupInvoiceToSalesMaster({
-        requestId: copy.id,
-        invoiceNo: r.invoiceNo,
-        series: "sales",
-        date: details.date,
-        customer: billTo,
-        developer: profile?.name || developer || billTo,
-        buyer: details.client,
-        project: details.reference,
-        unit: details.unit,
-        saleRef: saveState.saleRef,
-        sellingPrice: sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
-        commissionBase: customPrice !== null ? Number(customPrice) / 100 : sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
-        commission: Number(commissionGross) / 100,
-        bonus: Number(bonusGross) / 100,
-        base: Number(invoice.subtotal) / 100,
-        vat: Number(invoice.vat) / 100,
-        gross: Number(invoice.gross) / 100,
-        wht: Number(invoice.withholding) / 100,
-        net: Number(invoice.net) / 100,
-        snapshot: JSON.stringify({ ...copy, invoiceNo: r.invoiceNo, taxConfirmed }),
-      });
-      const backupNote = backup.backedUp || backup.invoiceNo
-        ? " Backed up to Sales Master."
-        : backup.error
-        ? " (Sales Master backup: " + backup.error + ")"
-        : "";
-      setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: "Invoice approved." + backupNote }));
+      let backupNote = "";
+      try {
+        const backup = await backupInvoiceToSalesMaster({
+          requestId: copy.id,
+          invoiceNo: r.invoiceNo,
+          series: "sales",
+          date: details.date,
+          customer: billTo,
+          developer: profile?.name || developer || billTo,
+          buyer: details.client,
+          project: details.reference,
+          unit: details.unit,
+          saleRef: saveState.saleRef,
+          sellingPrice: sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
+          commissionBase: customPrice !== null ? Number(customPrice) / 100 : sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
+          commission: Number(commissionGross) / 100,
+          bonus: Number(bonusGross) / 100,
+          base: Number(invoice.subtotal) / 100,
+          vat: Number(invoice.vat) / 100,
+          gross: Number(invoice.gross) / 100,
+          wht: Number(invoice.withholding) / 100,
+          net: Number(invoice.net) / 100,
+          snapshot: JSON.stringify({ ...copy, invoiceNo: r.invoiceNo, pdfUrl: savedPdfUrl || undefined, taxConfirmed }),
+        });
+        backupNote = backup.backedUp || backup.invoiceNo
+          ? " Backed up to Sales Master."
+          : backup.error
+          ? " (Sales Master backup: " + backup.error + ")"
+          : "";
+      } catch {
+        backupNote = " (Sales Master backup unavailable.)";
+      }
+      setSaveState((x) => ({ ...x, invoiceNo: r.invoiceNo, message: `Invoice approved (${r.invoiceNo}).${pdfNote}${backupNote}` }));
+    });
+  }
+
+  function saveEditedInvoice() {
+    if (!invoiceNo) return;
+    startSync(async () => {
+      setSaveState((x) => ({ ...x, message: `Saving changes and overwriting ${invoiceNo}…` }));
+
+      let nextPdfUrl = pdfUrl;
+      let pdfNote = "";
+      try {
+        const html = await buildInvoicePdfHtml(salesArticleRef.current, invoiceNo);
+        if (html) {
+          const pdfRes = await saveInvoicePdfToDrive({
+            invoiceNo,
+            label: profile?.name || developer || billTo,
+            html,
+          });
+          if (pdfRes.pdfUrl) {
+            nextPdfUrl = pdfRes.pdfUrl;
+            setPdfUrl(nextPdfUrl);
+            pdfNote = pdfRes.overwritten
+              ? " Google Drive PDF overwritten (single latest copy)."
+              : " Invoice PDF saved to Google Drive (Saved Invoices).";
+          } else if (pdfRes.error) {
+            pdfNote = " (Drive PDF: " + pdfRes.error + ")";
+          }
+        }
+      } catch {
+        pdfNote = " (Drive PDF update unavailable.)";
+      }
+
+      const updatedCopy = salesCopy(invoiceNo, nextPdfUrl);
+      const r = await updateApprovedInvoice(updatedCopy);
+      if (r.error || !r.invoiceNo) {
+        setSaveState((x) => ({ ...x, message: r.error || "Could not overwrite this saved invoice." }));
+        return;
+      }
+      updateLocalInvoiceRecord(r.record);
+
+      const commissionGross = printedLines
+        .filter(({ line }) => line.method === "percentage")
+        .reduce((sum, { amount }) => sum + (amount ? amount.gross : BigInt(0)), BigInt(0));
+      const bonusGross = invoice.gross - commissionGross;
+      let backupNote = "";
+      try {
+        const backup = await backupInvoiceToSalesMaster({
+          requestId: updatedCopy.id,
+          invoiceNo,
+          series: "sales",
+          date: details.date,
+          customer: billTo,
+          developer: profile?.name || developer || billTo,
+          buyer: details.client,
+          project: details.reference,
+          unit: details.unit,
+          saleRef: saveState.saleRef,
+          sellingPrice: sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
+          commissionBase: customPrice !== null ? Number(customPrice) / 100 : sellingPrice !== null ? Number(sellingPrice) / 100 : undefined,
+          commission: Number(commissionGross) / 100,
+          bonus: Number(bonusGross) / 100,
+          base: Number(invoice.subtotal) / 100,
+          vat: Number(invoice.vat) / 100,
+          gross: Number(invoice.gross) / 100,
+          wht: Number(invoice.withholding) / 100,
+          net: Number(invoice.net) / 100,
+          overwrite: true,
+          snapshot: JSON.stringify({ ...updatedCopy, taxConfirmed: true }),
+        });
+        backupNote = backup.backedUp || backup.invoiceNo
+          ? " Sales Master row updated in place."
+          : backup.error
+          ? " (Sales Master: " + backup.error + ")"
+          : "";
+      } catch {
+        backupNote = " (Sales Master update unavailable.)";
+      }
+
+      setEditing(false);
+      setSaveState((x) => ({
+        ...x,
+        invoiceNo,
+        message: `Saved changes to ${invoiceNo} (previous version overwritten).${pdfNote}${backupNote}`,
+      }));
     });
   }
 
@@ -327,7 +478,15 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
           {saleInput.evidence && <p>Evidence · {saleInput.evidence}</p>}
         </details>}
         <p>Enter the selling price, then add each fee as a percentage or a fixed amount.</p>
-        <fieldset disabled={Boolean(invoiceNo) || syncing} onChange={() => confirmTax(false)}>
+        {pdfUrl && (
+          <p className={styles.slipDriveLink}>
+            Saved invoice PDF (Google Drive → <code>Subata Settle / Saved Invoices</code>):{" "}
+            <a href={pdfUrl} target="_blank" rel="noreferrer">
+              Open latest invoice PDF ↗
+            </a>
+          </p>
+        )}
+        <fieldset disabled={locked || syncing} onChange={() => confirmTax(false)}>
         <div className={styles.fields}>
           {developerField}
           <label>Bill to
@@ -429,17 +588,17 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         ))}
         </fieldset>
         <div className={styles.fields}>
-          <label>Agency<input disabled={!!invoiceNo} value={details.agency || "Subata Holdings Co., Ltd."} onChange={e=>updateDetail("agency",e.target.value)}/></label>
-          <label>Special bonus note<textarea rows={2} disabled={!!invoiceNo} value={bonusNote} maxLength={600} onChange={e=>setBonusNote(e.target.value)}/></label>
+          <label>Agency<input disabled={locked || syncing} value={details.agency || "Subata Holdings Co., Ltd."} onChange={e=>updateDetail("agency",e.target.value)}/></label>
+          <label>Special bonus note<textarea rows={2} disabled={locked || syncing} value={bonusNote} maxLength={600} onChange={e=>setBonusNote(e.target.value)}/></label>
           <div id="sales-stamp-editor"/>
         </div>
         <div className={styles.actions}>
-          <button type="button" disabled={Boolean(invoiceNo) || syncing} onClick={() => {
+          <button type="button" disabled={locked || syncing} onClick={() => {
             const id = nextId.current++;
             setLines((current) => [...current, { ...commission, id, description: "" }]);
           }}>Add line item</button>
           {!invoiceNo && <button type="button" disabled={!developer || syncing || savingSale} onClick={() => storeDraft()}>Save Draft</button>}
-          <button type="button" disabled={!developer || syncing} onClick={printCurrent}>{invoiceNo ? "Print invoice / Save as PDF" : "Print draft / Save PDF"}</button>
+          <button type="button" className={invoiceNo && !editing ? styles.primaryBtn : undefined} disabled={!developer || syncing} onClick={printCurrent}>{invoiceNo ? "Print final invoice / Save as PDF" : "Print draft / Save PDF"}</button>
         </div>
         {canSync && !invoiceNo && (
           <div className={styles.fields}>
@@ -451,18 +610,46 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
             <button type="button" disabled={syncing || savingSale || ((saleInput || developer === "sansiri") && !taxConfirmed) || !canPrint || !details.client.trim() ||
               !details.reference.trim() || !details.unit.trim() || !details.address.trim() || !details.taxId.trim()}
               onClick={saveInvoice}>Save numbered invoice / Approve</button>
-            <p>Approval assigns and saves the invoice number, locks the amounts and adds the taxes to Tax Summary.</p>
+            <p>Approval assigns and saves the invoice number, saves a PDF copy to Google Drive (Saved Invoices), and adds the taxes to Tax Summary.</p>
             {!details.date && <p role="alert">Enter the invoice date above, then select Save numbered invoice / Approve to get the invoice number.</p>}
           </div>
         )}
         {canSync && (
           <div className={styles.actions} style={{ marginTop: "0.85rem" }}>
-            {invoiceNo && onGoToCollections && (
+            {invoiceNo && !editing && (
+              <button type="button" disabled={syncing} onClick={startEditing}>
+                Edit saved invoice
+              </button>
+            )}
+            {invoiceNo && editing && (
+              <>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={
+                    syncing ||
+                    !canPrint ||
+                    !details.client.trim() ||
+                    !details.reference.trim() ||
+                    !details.unit.trim() ||
+                    !details.address.trim() ||
+                    !details.taxId.trim()
+                  }
+                  onClick={saveEditedInvoice}
+                >
+                  {syncing ? "Overwriting saved invoice…" : `Save changes (overwrite ${invoiceNo})`}
+                </button>
+                <button type="button" disabled={syncing} onClick={cancelEditing}>
+                  Cancel editing
+                </button>
+              </>
+            )}
+            {invoiceNo && !editing && onGoToCollections && (
               <button type="button" onClick={() => onGoToCollections(invoiceNo)}>
                 Record payment in Collections →
               </button>
             )}
-            {invoiceNo && (
+            {invoiceNo && !editing && (
               <button type="button" onClick={() => window.location.reload()}>
                 Start a new invoice
               </button>
@@ -473,7 +660,7 @@ export function InvoicePreview({ invoiceDate, draftId, bankAccount, prosperBankA
         {saveState.message && <p role="status">{saveState.message}</p>}
       </section>
 
-      <article className={invoiceNo ? styles.invoice : styles.invoice + (draftPrint ? "" : " " + styles.draftPreview)} aria-label="Invoice draft">
+      <article ref={salesArticleRef} className={invoiceNo ? styles.invoice : styles.invoice + (draftPrint ? "" : " " + styles.draftPreview)} aria-label="Invoice draft">
         <header className={styles.invoiceHeader}>
           <div>
             <Image src="/subata-holdings-invoice.svg" alt="Subata Holdings" width={88} height={88} unoptimized />

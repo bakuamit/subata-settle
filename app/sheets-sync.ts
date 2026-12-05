@@ -30,6 +30,7 @@ export type InvoiceSync = {
   periodEnd?: string;
   bankReference?: string;
   evidenceUrl?: string;
+  overwrite?: boolean;
   snapshot: string;
 };
 

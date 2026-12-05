@@ -10,7 +10,7 @@ import {
   type DragEvent,
   type ReactNode,
 } from "react";
-import { approveInvoice, checkProsperDuplicate } from "./history-actions";
+import { approveInvoice, checkProsperDuplicate, updateApprovedInvoice } from "./history-actions";
 import { DirectorStamp } from "./stamp";
 import Image from "next/image";
 import { formatAmount, parseAmount, vatRate } from "./amounts";
@@ -24,9 +24,10 @@ import {
 } from "./prosper-amounts";
 import { formatInvoiceDate } from "./invoice-format";
 import { backupInvoiceToSalesMaster } from "./sheets-sync";
-import { uploadProsperSlip } from "./expense-sync";
-import { saveToInvoiceHistory } from "./invoice-history-panel";
+import { saveInvoicePdfToDrive, uploadProsperSlip } from "./expense-sync";
+import { saveToInvoiceHistory, updateLocalInvoiceRecord } from "./invoice-history-panel";
 import { prepareSlipForDrive, scanProsperSlip, type PreparedSlip } from "./scan-prosper-slip";
+import { buildInvoicePdfHtml } from "./invoice-pdf-html";
 import type { ProsperCopy } from "./history-types";
 import styles from "./preview.module.css";
 
@@ -58,8 +59,12 @@ export function ProsperInvoice({
   const [receivedOn, setReceivedOn] = useState(initialCopy?.receivedOn || "");
   const [bankReference, setBankReference] = useState(initialCopy?.bankReference || "");
   const [evidenceUrl, setEvidenceUrl] = useState(initialCopy?.evidenceUrl || "");
+  const [pdfUrl, setPdfUrl] = useState(initialCopy?.pdfUrl || "");
   const [stamp, setStamp] = useState(initialCopy?.stamp);
   const [confirmed, setConfirmed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const editSnapshot = useRef<ProsperCopy | null>(null);
+  const articleRef = useRef<HTMLElement>(null);
 
   // Payment slip image lives strictly in temporary page memory until uploaded to Google Drive.
   const [slip, setSlip] = useState<PreparedSlip | null>(null);
@@ -106,6 +111,7 @@ export function ProsperInvoice({
   }, [slip?.previewUrl]);
 
   const invoiceNo = saved.invoiceNo;
+  const locked = Boolean(invoiceNo) && !editing;
   const amount = parseAmount(amountText);
   const invoice = calculateProsperInvoice(amount, basis);
   const validPeriod = Boolean(period.start && period.end && period.start <= period.end);
@@ -120,6 +126,7 @@ export function ProsperInvoice({
     return {
       id: draftId,
       invoiceNo,
+      pdfUrl: pdfUrl || undefined,
       series: "prosper",
       date,
       period,
@@ -131,6 +138,29 @@ export function ProsperInvoice({
       stamp: stamp?.image ? stamp : undefined,
       ...overrides,
     };
+  }
+
+  function startEditing() {
+    editSnapshot.current = prosperCopy();
+    setEditing(true);
+    setSaved((current) => ({ invoiceNo: current.invoiceNo }));
+  }
+
+  function cancelEditing() {
+    const snap = editSnapshot.current;
+    if (snap) {
+      setDate(snap.date);
+      setPeriod(snap.period);
+      setAmountText(snap.amountText);
+      setBasis(snap.basis);
+      setReceivedOn(snap.receivedOn || "");
+      setBankReference(snap.bankReference || "");
+      setEvidenceUrl(snap.evidenceUrl || "");
+      setPdfUrl(snap.pdfUrl || "");
+      setStamp(snap.stamp);
+    }
+    setEditing(false);
+    setSaved((current) => ({ invoiceNo: current.invoiceNo, message: "Edit cancelled — original saved invoice restored." }));
   }
 
   function clearSlip() {
@@ -330,18 +360,48 @@ export function ProsperInvoice({
           setSaved({ invoiceNo: result.invoiceNo, error: result.error || "Could not approve this invoice." });
           return;
         }
+        updateLocalInvoiceRecord(result.record);
 
-        // Lock the final invoice number in UI immediately so "Draft" disappears right away (even while backup runs).
+        // Lock the final invoice number in UI immediately so "Draft" disappears right away (even while PDF & backup run).
         if (slip) setSlip(null);
         setSaved({
           invoiceNo: result.invoiceNo,
           message:
             `Tax invoice / receipt approved (${result.invoiceNo}).` +
             (driveUrl ? " Payment slip saved to Google Drive." : "") +
-            " Backing up to Sales Master…",
+            " Saving PDF to Google Drive & backing up…",
         });
 
-        // 4. Mirror to Sales Master without risking the already-approved UI state.
+        // 4. Save printable PDF directly to Google Drive (Subata Settle / Saved Invoices).
+        let savedPdfUrl = pdfUrl;
+        let pdfNote = "";
+        try {
+          const html = await buildInvoicePdfHtml(articleRef.current, result.invoiceNo);
+          if (html) {
+            const pdfRes = await saveInvoicePdfToDrive({
+              invoiceNo: result.invoiceNo,
+              label: "Prosper",
+              html,
+            });
+            if (pdfRes.pdfUrl) {
+              savedPdfUrl = pdfRes.pdfUrl;
+              setPdfUrl(savedPdfUrl);
+              pdfNote = "Invoice PDF saved to Google Drive (Saved Invoices).";
+              const withPdf = await updateApprovedInvoice({
+                ...copy,
+                invoiceNo: result.invoiceNo,
+                pdfUrl: savedPdfUrl,
+              });
+              updateLocalInvoiceRecord(withPdf.record);
+            } else if (pdfRes.error) {
+              pdfNote = "(Drive PDF: " + pdfRes.error + ")";
+            }
+          }
+        } catch {
+          pdfNote = "(Drive PDF export unavailable; you can still Print / Save as PDF.)";
+        }
+
+        // 5. Mirror to Sales Master without risking the already-approved UI state.
         let backupNote = "";
         try {
           const backup = await backupInvoiceToSalesMaster({
@@ -363,18 +423,102 @@ export function ProsperInvoice({
             periodEnd: period.end,
             bankReference: bankReference.trim() || undefined,
             evidenceUrl: driveUrl || undefined,
-            snapshot: JSON.stringify({ ...copy, invoiceNo: result.invoiceNo, confirmed: true }),
+            snapshot: JSON.stringify({ ...copy, invoiceNo: result.invoiceNo, pdfUrl: savedPdfUrl || undefined, confirmed: true }),
           });
-          if (backup.backedUp || backup.invoiceNo) backupNote = " Backed up to Sales Master.";
-          else if (backup.error) backupNote = " (Sales Master backup: " + backup.error + ")";
+          if (backup.backedUp || backup.invoiceNo) backupNote = "Backed up to Sales Master.";
+          else if (backup.error) backupNote = "(Sales Master backup: " + backup.error + ")";
         } catch {
-          backupNote = " (Sales Master backup unavailable; invoice is still approved.)";
+          backupNote = "(Sales Master backup unavailable; invoice is still approved.)";
         }
 
         const notes: string[] = ["Tax invoice / receipt approved (" + result.invoiceNo + ")."];
         if (driveUrl) notes.push("Payment slip saved to Google Drive.");
-        if (backupNote) notes.push(backupNote.trim());
+        if (pdfNote) notes.push(pdfNote);
+        if (backupNote) notes.push(backupNote);
         setSaved({ invoiceNo: result.invoiceNo, message: notes.join(" ") });
+      } finally {
+        submittingRef.current = false;
+      }
+    });
+  }
+
+  function saveEditedInvoice() {
+    if (submittingRef.current || !invoiceNo) return;
+    submittingRef.current = true;
+    startSync(async () => {
+      try {
+        setSaved({ invoiceNo, message: `Saving changes and overwriting ${invoiceNo}…` });
+
+        // 1. Overwrite the single PDF copy in Google Drive (Subata Settle / Saved Invoices).
+        let nextPdfUrl = pdfUrl;
+        let pdfNote = "";
+        try {
+          const html = await buildInvoicePdfHtml(articleRef.current, invoiceNo);
+          if (html) {
+            const pdfRes = await saveInvoicePdfToDrive({
+              invoiceNo,
+              label: "Prosper",
+              html,
+            });
+            if (pdfRes.pdfUrl) {
+              nextPdfUrl = pdfRes.pdfUrl;
+              setPdfUrl(nextPdfUrl);
+              pdfNote = pdfRes.overwritten
+                ? "Google Drive PDF overwritten (single latest copy)."
+                : "Invoice PDF saved to Google Drive (Saved Invoices).";
+            } else if (pdfRes.error) {
+              pdfNote = "(Drive PDF: " + pdfRes.error + ")";
+            }
+          }
+        } catch {
+          pdfNote = "(Drive PDF update unavailable.)";
+        }
+
+        // 2. Overwrite the single record in Invoice Books (same id & invoiceNo — zero duplicates).
+        const updatedCopy = prosperCopy({ invoiceNo, pdfUrl: nextPdfUrl || undefined });
+        const result = await updateApprovedInvoice(updatedCopy);
+        if (result.error || !result.invoiceNo) {
+          setSaved({ invoiceNo, error: result.error || "Could not overwrite this saved invoice." });
+          return;
+        }
+        updateLocalInvoiceRecord(result.record);
+
+        // 3. Overwrite the single row in Sales Master Invoice Register.
+        let backupNote = "";
+        try {
+          const backup = await backupInvoiceToSalesMaster({
+            requestId: updatedCopy.id,
+            invoiceNo,
+            series: "prosper",
+            date,
+            customer: "Prosper Hospitality Co., Ltd.",
+            developer: "Prosper",
+            buyer: "",
+            project: "Property Management Revenue Share",
+            unit: "",
+            base: Number(invoice.subtotal) / 100,
+            vat: Number(invoice.vat) / 100,
+            gross: Number(invoice.gross) / 100,
+            wht: 0,
+            net: Number(invoice.gross) / 100,
+            periodStart: period.start,
+            periodEnd: period.end,
+            bankReference: bankReference.trim() || undefined,
+            evidenceUrl: evidenceUrl || undefined,
+            overwrite: true,
+            snapshot: JSON.stringify({ ...updatedCopy, confirmed: true }),
+          });
+          if (backup.backedUp || backup.invoiceNo) backupNote = "Sales Master row updated in place.";
+          else if (backup.error) backupNote = "(Sales Master: " + backup.error + ")";
+        } catch {
+          backupNote = "(Sales Master update unavailable.)";
+        }
+
+        setEditing(false);
+        const notes = [`Saved changes to ${invoiceNo} (previous version overwritten).`];
+        if (pdfNote) notes.push(pdfNote);
+        if (backupNote) notes.push(backupNote);
+        setSaved({ invoiceNo, message: notes.join(" ") });
       } finally {
         submittingRef.current = false;
       }
@@ -444,6 +588,15 @@ export function ProsperInvoice({
           </div>
         )}
 
+        {pdfUrl && (
+          <p className={styles.slipDriveLink}>
+            Saved invoice PDF (Google Drive → <code>Subata Settle / Saved Invoices</code>):{" "}
+            <a href={pdfUrl} target="_blank" rel="noreferrer">
+              Open latest invoice PDF ↗
+            </a>
+          </p>
+        )}
+
         {evidenceUrl && (
           <p className={styles.slipDriveLink}>
             Google Drive payment slip:{" "}
@@ -453,7 +606,7 @@ export function ProsperInvoice({
           </p>
         )}
 
-        <fieldset disabled={Boolean(invoiceNo) || syncing} className={styles.fields}>
+        <fieldset disabled={locked || syncing} className={styles.fields}>
           {developerField}
           <label>
             Bank receipt date
@@ -552,7 +705,7 @@ export function ProsperInvoice({
           )}
           <button
             type="button"
-            className={invoiceNo ? styles.primaryBtn : undefined}
+            className={invoiceNo && !editing ? styles.primaryBtn : undefined}
             disabled={!canPrint || syncing}
             onClick={invoiceNo ? () => window.print() : printCurrent}
           >
@@ -574,11 +727,31 @@ export function ProsperInvoice({
                 disabled={!canPrint || !receivedOn || receivedOn > invoiceDate || !confirmed || syncing || scanning}
                 onClick={saveInvoice}
               >
-                {syncing ? "Approving & uploading slip…" : "Approve tax invoice / receipt"}
+                {syncing ? "Approving & saving to Drive…" : "Approve tax invoice / receipt"}
               </button>
             </>
           )}
-          {invoiceNo && (
+          {canSync && invoiceNo && !editing && (
+            <button type="button" disabled={syncing} onClick={startEditing}>
+              Edit saved invoice
+            </button>
+          )}
+          {canSync && invoiceNo && editing && (
+            <>
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                disabled={!canPrint || !receivedOn || receivedOn > invoiceDate || syncing}
+                onClick={saveEditedInvoice}
+              >
+                {syncing ? "Overwriting saved invoice…" : `Save changes (overwrite ${invoiceNo})`}
+              </button>
+              <button type="button" disabled={syncing} onClick={cancelEditing}>
+                Cancel editing
+              </button>
+            </>
+          )}
+          {invoiceNo && !editing && (
             <button type="button" onClick={() => window.location.reload()}>
               Start a new invoice
             </button>
@@ -591,6 +764,7 @@ export function ProsperInvoice({
       </section>
 
       <article
+        ref={articleRef}
         className={invoiceNo ? styles.invoice : styles.invoice + (draftPrint ? "" : " " + styles.draftPreview)}
         aria-label={invoiceNo ? "Prosper tax invoice and receipt" : "Prosper tax invoice and receipt draft"}
       >

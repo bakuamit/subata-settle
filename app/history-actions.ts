@@ -75,16 +75,19 @@ function seal(copy: InvoiceCopy, key: Buffer) {
   };
 }
 
-async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boolean) {
+async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boolean, overwriteApproved = false) {
   if (!(await hasSettleAccess())) throw Error("Unlock Subata Settle and retry.");
   const key = historyKey();
-  if (!key || copy.invoiceNo) throw Error("Approved invoices are locked.");
+  if (!key) throw Error("Invoice encryption key is unavailable.");
+  if (!overwriteApproved && copy.invoiceNo) throw Error("Approved invoices require Edit mode to overwrite.");
+  if (overwriteApproved && !copy.invoiceNo) throw Error("Only approved invoices can be overwritten here.");
   const record = seal(copy, key);
   const sale = copy.series === "sales" ? copy : null;
   const date = copy.series === "sales" ? copy.details.date : copy.date;
   const totals = invoiceTotals(copy);
+  const validateRequired = approve || overwriteApproved;
   if (
-    approve &&
+    validateRequired &&
     ((sale && !/^[A-Z]{3}$/.test(sale.details.projectCode || "")) ||
       !confirmed ||
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -99,7 +102,7 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
           sale.lines.some((l, i) => l.amount.trim() && (!l.description.trim() || !totals.lines[i])))) ||
       (copy.series === "prosper" && (!copy.receivedOn || !copy.period.start || copy.period.end < copy.period.start)))
   ) {
-    throw Error("Check the required invoice fields and confirm approval.");
+    throw Error("Check the required invoice fields and confirm before saving.");
   }
   const unitKey =
     sale && sale.details.reference.trim() && sale.details.unit.trim()
@@ -130,8 +133,9 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
         }
       : {}),
   };
-  const result = await books(approve ? "approve" : "save", payload).catch((error: unknown) => {
-    if (approve || !sale?.saleInput || !(error instanceof Error) ||
+  const op = overwriteApproved ? "update" : approve ? "approve" : "save";
+  const result = await books(op, payload).catch((error: unknown) => {
+    if (approve || overwriteApproved || !sale?.saleInput || !(error instanceof Error) ||
         !["Invoice storage is unavailable.", "Invoice storage did not confirm the request. Retry this same draft safely."].includes(error.message)) {
       throw error;
     }
@@ -147,7 +151,7 @@ async function persistBook(copy: InvoiceCopy, approve: boolean, confirmed: boole
 
 export async function saveEditableInvoice(copy: InvoiceCopy) {
   try {
-    return { ...(await persistBook(copy, false, false)), error: "" };
+    return { ...(await persistBook(copy, false, false, false)), error: "" };
   } catch (e) {
     return { error: (e as Error).message, record: undefined, shared: false };
   }
@@ -155,9 +159,19 @@ export async function saveEditableInvoice(copy: InvoiceCopy) {
 
 export async function approveInvoice(copy: InvoiceCopy, confirmed: boolean) {
   try {
-    return { invoiceNo: (await persistBook(copy, true, confirmed)).invoiceNo, error: "" };
+    const res = await persistBook(copy, true, confirmed, false);
+    return { invoiceNo: res.invoiceNo, record: res.record, error: "" };
   } catch (e) {
-    return { invoiceNo: undefined, error: (e as Error).message };
+    return { invoiceNo: undefined, record: undefined, error: (e as Error).message };
+  }
+}
+
+export async function updateApprovedInvoice(copy: InvoiceCopy) {
+  try {
+    const res = await persistBook(copy, false, true, true);
+    return { invoiceNo: res.invoiceNo ?? copy.invoiceNo, record: res.record, error: "" };
+  } catch (e) {
+    return { invoiceNo: undefined, record: undefined, error: (e as Error).message };
   }
 }
 

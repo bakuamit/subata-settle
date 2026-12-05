@@ -131,9 +131,58 @@ function settleBooks(p) {
 
   if (old && old.deleted) return { error: "This record was deleted." };
   if (old && old.number) {
+    if (p.op === "update") {
+      if (!p.copy || !settleValidDate(p.date)) return { error: "Check the required invoice fields before saving." };
+      if (p.series === "prosper") {
+        if (!settleValidDate(p.periodStart) || !settleValidDate(p.periodEnd) || p.periodEnd < p.periodStart) {
+          return { error: "Enter a valid Prosper period." };
+        }
+        if (
+          rows.some(
+            (x) =>
+              x.id !== p.id &&
+              x.number &&
+              !x.deleted &&
+              x.periodStart === p.periodStart &&
+              x.periodEnd === p.periodEnd
+          )
+        ) {
+          return { error: "Another approved Prosper invoice already exists for this period." };
+        }
+      }
+      const payments = Array.isArray(old.payments) ? old.payments.slice() : [];
+      if (p.series === "prosper" && p.receivedOn) {
+        const payId = "prosper-" + p.id;
+        const nextPayment = { id: payId, date: p.receivedOn, amount: p.net, ref: old.number };
+        if (p.bankReference) nextPayment.bankReference = String(p.bankReference).slice(0, 100);
+        if (p.evidenceUrl) nextPayment.evidenceUrl = String(p.evidenceUrl).slice(0, 500);
+        const existingIdx = payments.findIndex((x) => x.id === payId);
+        if (existingIdx >= 0) payments[existingIdx] = nextPayment;
+        else payments.push(nextPayment);
+      }
+      const updated = Object.assign({}, old, {
+        copy: p.copy,
+        unitKey: p.unitKey || old.unitKey || "",
+        fingerprint: p.fingerprint,
+        date: p.date,
+        vat: p.vat,
+        wht: p.wht,
+        net: p.net,
+        periodStart: p.periodStart || old.periodStart,
+        periodEnd: p.periodEnd || old.periodEnd,
+        payments,
+        updatedAt: new Date().toISOString(),
+      });
+      const updatedData = JSON.stringify(updated);
+      if (Utilities.newBlob(updatedData).getBytes().length > 9000) {
+        return { error: "This invoice is too large to save. Shorten the notes and retry." };
+      }
+      store.setProperty(key, updatedData);
+      return { ok: true, invoiceNo: old.number, updated: true };
+    }
     return p.op === "approve" && old.fingerprint === p.fingerprint
       ? { invoiceNo: old.number }
-      : { error: "Approved invoices are locked." };
+      : { error: "Approved invoices are locked. Use Edit saved invoice to overwrite." };
   }
 
   if (p.op === "delete") {

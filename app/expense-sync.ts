@@ -192,7 +192,6 @@ export async function uploadProsperSlip(slip: {
   return callFinanceMaster({ action: "uploadProsperSlip", slip });
 }
 
-
 export async function getReconciliationExpenses(month: string): Promise<{ expenses: ExpenseEntry[]; notice: string }> {
   if (!(await hasSettleAccess()) || !/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) {
     return { expenses: [], notice: "Unlock Settle to search Finance Master expenses." };
@@ -204,3 +203,14 @@ export async function getReconciliationExpenses(month: string): Promise<{ expens
   const fallback = await getExpenseMeta();
   return { expenses: fallback.recent, notice: fallback.error || "Only recent expenses are available. Update the Finance Master Apps Script to search the statement month." };
 }
+
+export async function saveInvoicePdfToDrive(doc: {
+  invoiceNo: string;
+  label?: string;
+  html: string;
+}): Promise<{ ok?: boolean; pdfUrl?: string; fileName?: string; overwritten?: boolean; error?: string }> {
+  if (!(await hasSettleAccess())) return { error: "Unlock Subata Settle before saving to Google Drive." };
+  if (!doc.invoiceNo || !doc.html) return { error: "Missing invoice details for PDF export." };
+  return callFinanceMaster({ action: "saveInvoicePdf", doc });
+}
+

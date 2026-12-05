@@ -23,7 +23,7 @@ export type InvoiceDetails = {
   draftId: string;
 };
 
-type InvoiceIdentity = { id: string; invoiceNo?: string; stamp?: {image:string;size:number} };
+type InvoiceIdentity = { id: string; invoiceNo?: string; pdfUrl?: string; stamp?: {image:string;size:number} };
 export type SalesCopy = InvoiceIdentity & {
   saleInput?: {
     asking: string; discount: string; transferDiscount?: string; booking: string; allocation: string; tenure: string;

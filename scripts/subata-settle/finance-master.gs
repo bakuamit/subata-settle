@@ -9,6 +9,7 @@
 const FINANCE_MASTER_ID = "1S2EmlZybCb4iNC5cTCFmsp7whUottIdcKIn2zsyo_2k";
 const DEFAULT_EXPENSE_RECEIPTS_FOLDER_ID = "1TuNM1JAnnGCMWNyWqg5o5uaQS0r8Gx7e";
 const DEFAULT_PROSPER_SLIPS_FOLDER_ID = "1KTAVHXe56BQHjWRjlXsAyCP2KVX6UnIa";
+const DEFAULT_SAVED_INVOICES_FOLDER_ID = "1Ufl6pcoSSd26FjlqULVVyoWKGxnEiaQK";
 
 const ENTRY_SHEETS = {
   Amit: "12 Amit Entry",
@@ -29,6 +30,7 @@ function doPost(e) {
     }
     try {
       if (payload.action === "uploadProsperSlip") return jsonOut(uploadProsperSlip(payload.slip || {}));
+      if (payload.action === "saveInvoicePdf") return jsonOut(saveInvoicePdf(payload.doc || {}));
       const ss = SpreadsheetApp.openById(FINANCE_MASTER_ID);
       if (payload.action === "meta") return jsonOut(readMeta(ss));
       if (payload.action === "reconciliationExpenses") {
@@ -229,6 +231,47 @@ function uploadProsperSlip(slip) {
   const blob = Utilities.newBlob(bytes, mime, safeName);
   const file = folder.createFile(blob);
   return { ok: true, evidenceUrl: file.getUrl(), fileName: safeName };
+}
+
+function getSavedInvoicesFolder() {
+  const configuredId = PropertiesService.getScriptProperties().getProperty("SAVED_INVOICES_FOLDER_ID") || DEFAULT_SAVED_INVOICES_FOLDER_ID;
+  if (configuredId) {
+    try {
+      return DriveApp.getFolderById(configuredId);
+    } catch (_) {}
+  }
+  const existing = DriveApp.getFoldersByName("Saved Invoices");
+  if (existing.hasNext()) return existing.next();
+  return DriveApp.createFolder("Saved Invoices");
+}
+
+function saveInvoicePdf(doc) {
+  const invoiceNo = String(doc.invoiceNo || "").trim();
+  const html = String(doc.html || "").trim();
+  if (!invoiceNo || !html) return { error: "Missing invoice number or HTML content." };
+
+  const safeInv = invoiceNo.replace(/[^A-Za-z0-9._-]/g, "_");
+  const label = String(doc.label || "").trim().replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  const baseName = label ? safeInv + "_" + label : safeInv;
+  const pdfName = baseName + ".pdf";
+  const folder = getSavedInvoicesFolder();
+
+  // Overwrite any prior PDF version for this invoice number so only one latest copy exists in Saved Invoices.
+  let overwritten = false;
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const existing = files.next();
+    if (existing.isTrashed()) continue;
+    const name = existing.getName();
+    if (name === pdfName || name === safeInv + ".pdf" || name.indexOf(safeInv + "_") === 0) {
+      existing.setTrashed(true);
+      overwritten = true;
+    }
+  }
+
+  const pdfBlob = Utilities.newBlob(html, "text/html", baseName + ".html").getAs("application/pdf").setName(pdfName);
+  const created = folder.createFile(pdfBlob);
+  return { ok: true, pdfUrl: created.getUrl(), fileName: pdfName, overwritten };
 }
 
 function addExpense(ss, exp) {

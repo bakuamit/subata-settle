@@ -23,6 +23,15 @@ export function savedOnDevice() {
   return items.sort((a, b) => b.savedAt - a.savedAt);
 }
 
+export function updateLocalInvoiceRecord(record?: EncryptedInvoice) {
+  if (!record) return;
+  try {
+    localStorage.setItem(prefix + record.id, JSON.stringify(record));
+  } catch {
+    // Shared storage remains authoritative if browser storage is full.
+  }
+}
+
 export async function saveToInvoiceHistory(copy: InvoiceCopy) {
   const { record, shared, error } = await saveEditableInvoice(copy);
   if (!record) throw new Error(error || "Could not save this draft.");
@@ -76,7 +85,7 @@ export function InvoiceHistoryPanel({ onOpen }: {
         setExpanded(!expanded);
       }}>Invoice History</button>
       {expanded && <>
-        <p>{shared ? "Shared invoice history" : "Saved on this browser"}</p><p>Open edits the saved draft or views an approved invoice. Copy starts a separate draft for a new sale. Approved invoices retain their numbers and amounts.</p>
+        <p>{shared ? "Shared invoice history" : "Saved on this browser"}</p><p>Open any saved invoice to view, print, or edit &amp; overwrite it in place (keeping only the latest version). Copy starts a separate draft for a new invoice.</p>
         {pending && <p role="status">Loading saved invoices…</p>}
         {problem && <p role="alert">{problem}</p>}
         {!pending && !problem && items.length === 0 && <p>No saved invoices yet.</p>}
@@ -90,7 +99,7 @@ export function InvoiceHistoryPanel({ onOpen }: {
                 <div><strong>{title}</strong><br /><small>{[record.invoiceNo || "Draft", date].filter(Boolean).join(" · ")}</small></div>
                 <div className={styles.historyActions}>
                   <button type="button" onClick={() => { onOpen(record, false); setExpanded(false); }}>
-                    {record.invoiceNo ? "Open saved invoice" : "Open / edit draft"}
+                    {record.invoiceNo ? "Open / edit saved invoice" : "Open / edit draft"}
                   </button>
                   {record.series==="sales" && <button type="button" onClick={()=>{onOpen(record,false,true);setExpanded(false)}}>{record.invoiceNo?"Print / Save PDF":"Print draft / Save PDF"}</button>}
                   {record.invoiceNo && <button type="button" disabled={pending} onClick={()=>{
